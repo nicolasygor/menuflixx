@@ -64,3 +64,22 @@ body.story-open{overflow:hidden}
 .story-info h2{font-size:26px;margin:4px 0}
 .story-info p{margin:4px 0}
 .story-hint{font-size:12px;margin-top:12px}
+/* equipe: painel com abas, selos por tipo e cards por mesa */
+.stafftabs{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:none}
+.stafftabs::-webkit-scrollbar{display:none}
+.stafftabs .chip{flex:0 0 auto}
+.tabcount{display:inline-block;background:rgba(0,0,0,.25);border-radius:99px;padding:1px 8px;font-size:12px;font-weight:800;margin-left:4px}
+.chip.active .tabcount{background:rgba(0,0,0,.2)}
+.ordercard.open{border-left:5px solid #c4a35a}
+.ordercard.done{opacity:.65}
+.orderhead{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.mesabig{font-size:20px;font-weight:800}
+.badge.type-order{background:#1f6f5c}
+.badge.type-call{background:#c4a35a;color:#20180a}
+.badge.type-bill{background:#c0392b}
+.badge.badge-open{background:#1f6f5c}
+.badge.badge-done{background:#444}
+.ordertime{font-size:14px;color:#a8b0ad;margin-left:auto}
+.orderitems{margin:4px 0 10px}
+.orderitem{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid #2a3330;font-size:15px}
+.ordertotal{font-weight:800;color:#e8c87a;margin-bottom:12px}

@@ -2,17 +2,63 @@
 <body><div class="wrap"><h1 id="title">Painel da equipe</h1><p class="muted">Só a equipe deste restaurante vê estes pedidos. Atualiza sozinho a cada 4 segundos.</p>
 <div class="card" id="loginCard"><label>PIN da equipe</label><input id="pin" inputmode="numeric" type="password" placeholder="PIN criado pelo dono do restaurante">
 <button id="enter">Entrar no painel</button><p id="msg" class="muted"></p></div>
-<div id="panel" style="display:none"><div class="row"><button class="ghost" onclick="setToken('mf_staff',null);location.reload()">Sair</button><span id="count" class="badge"></span></div><div id="orders"></div></div>
+<div id="panel" style="display:none">
+<div class="row"><button class="ghost" onclick="setToken('mf_staff',null);location.reload()">Sair</button><button class="ghost" id="soundBtn">🔔 Ativar som</button><span id="count" class="badge"></span></div>
+<div class="stafftabs" id="tabs">
+<button class="chip active" data-filter="all">Todos <span class="tabcount" id="c-all">0</span></button>
+<button class="chip" data-filter="order">Pedidos <span class="tabcount" id="c-order">0</span></button>
+<button class="chip" data-filter="call_waiter">Chamar garçom <span class="tabcount" id="c-call_waiter">0</span></button>
+<button class="chip" data-filter="bill">Pedir a conta <span class="tabcount" id="c-bill">0</span></button>
+<button class="chip" data-filter="attended">Atendidos <span class="tabcount" id="c-attended">0</span></button>
+</div>
+<div id="tablesummary" class="muted"></div>
+<div class="row"><button id="attendAll">Atender todos os abertos</button></div>
+<div id="orders"></div></div>
 <p><a href="/">← Voltar</a></p></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r');
+let filter='all';
+let orders=[];
+let knownOpenIds=new Set();
+let firstLoad=true;
+let soundOn=localStorage.getItem('mf_sound')==='1';
+let audioCtx=null;
+const TYPE_LABEL={order:'Pedido',call_waiter:'Chamar garçom',bill:'Pedir a conta'};
+const TYPE_CLASS={order:'type-order',call_waiter:'type-call',bill:'type-bill'};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function fmtTime(s){if(!s) return ''; const d=new Date(String(s).replace(' ','T')+'Z'); if(!isNaN(d)) return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); return String(s).slice(11,16);}
+function beep(){if(!soundOn) return; try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); const t=audioCtx.currentTime; [[880,0],[1174,0.18]].forEach(([f,off])=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain(); o.frequency.value=f; o.connect(g); g.connect(audioCtx.destination); g.gain.setValueAtTime(0.0001,t+off); g.gain.exponentialRampToValueAtTime(0.25,t+off+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+off+0.16); o.start(t+off); o.stop(t+off+0.18);});}catch(e){}}
+function updateSoundBtn(){$('#soundBtn').textContent=soundOn?'🔔 Som ativado':'🔕 Ativar som';}
+$('#soundBtn').onclick=()=>{soundOn=!soundOn; localStorage.setItem('mf_sound',soundOn?'1':'0'); updateSoundBtn(); if(soundOn) beep();};
+updateSoundBtn();
+document.querySelectorAll('#tabs .chip').forEach(b=>{b.onclick=()=>{filter=b.dataset.filter; document.querySelectorAll('#tabs .chip').forEach(x=>x.classList.toggle('active',x===b)); render();};});
+function visibleOrders(){if(filter==='attended') return orders.filter(o=>o.status!=='open'); if(filter==='all') return orders.filter(o=>o.status==='open'); return orders.filter(o=>o.status==='open'&&o.type===filter);}
+function sorted(list){return [...list].sort((a,b)=>{const sa=a.status==='open'?0:1,sb=b.status==='open'?0:1; if(sa!==sb) return sa-sb; return (b.created_at||'').localeCompare(a.created_at||'')||b.id-a.id;});}
+function render(){
+ const open=orders.filter(o=>o.status==='open');
+ const attended=orders.filter(o=>o.status!=='open');
+ $('#count').textContent=open.length+' abertos';
+ $('#c-all').textContent=open.length;
+ $('#c-order').textContent=open.filter(o=>o.type==='order').length;
+ $('#c-call_waiter').textContent=open.filter(o=>o.type==='call_waiter').length;
+ $('#c-bill').textContent=open.filter(o=>o.type==='bill').length;
+ $('#c-attended').textContent=attended.length;
+ const byTable={}; open.forEach(o=>{byTable[o.table_label]=(byTable[o.table_label]||0)+1;});
+ $('#tablesummary').textContent=Object.keys(byTable).length?('Mesas com pedidos abertos: '+Object.keys(byTable).sort().map(t=>t+' ('+byTable[t]+')').join(' · ')):'';
+ const btn=$('#attendAll'); const vis=visibleOrders().filter(o=>o.status==='open'); btn.style.display=(filter==='attended'||!vis.length)?'none':'';
+ btn.textContent='Atender todos os abertos ('+vis.length+')';
+ const list=sorted(visibleOrders());
+ $('#orders').innerHTML=list.map(o=>`<div class="card ordercard ${o.status==='open'?'open':'done'}"><div class="orderhead"><span class="mesabig">${esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge ${o.status==='open'?'badge-open':'badge-done'}">${o.status==='open'?'Aberto':'Atendido'}</span></div><div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${o.status==='open'?`<button onclick="attend(${o.id})">Marcar como atendido</button>`:''}</div>`).join('')||'<p class="muted">Nenhum item nesta aba.</p>';
+}
 async function load(){try{const d=await api('/api/staff/orders',{token:getToken('mf_staff')});
  $('#loginCard').style.display='none'; $('#panel').style.display='block';
- $('#count').textContent=d.orders.filter(o=>o.status==='open').length+' abertos';
- $('#orders').innerHTML=d.orders.map(o=>`<div class="card"><b>${o.table_label}</b> · ${o.type==='order'?'Pedido':o.type==='call_waiter'?'Chamar garçom':'Pedir a conta'} · ${BRL(o.total_cents)} · ${o.status==='open'?'Aberto':'Atendido'}<br><span class="muted">${o.items.map(i=>i.qty+'x '+i.name).join(', ')||'—'}</span><br>${o.status==='open'?`<button onclick="attend(${o.id})">Marcar como atendido</button>`:''}</div>`).join('')||'<p class="muted">Nenhum pedido ainda.</p>';
+ const newOpen=(d.orders||[]).filter(o=>o.status==='open'&&!knownOpenIds.has(o.id));
+ if(!firstLoad&&newOpen.length) beep();
+ orders=d.orders||[]; knownOpenIds=new Set(orders.filter(o=>o.status==='open').map(o=>o.id)); firstLoad=false; render();
 }catch(e){$('#loginCard').style.display='block'; $('#panel').style.display='none';}}
 async function attend(id){await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}}); load();}
+$('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>o.status==='open').map(o=>o.id); for(const id of ids){try{await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}});}catch(e){}} load();};
 $('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setToken('mf_staff',d.token); $('#title').textContent='Painel — '+d.restaurant.name; load();}catch(e){$('#msg').textContent=e.message;}};
-if(getToken('mf_staff')) load(); else setInterval(()=>{},0);
+if(getToken('mf_staff')) load();
 setInterval(()=>{if(getToken('mf_staff')) load();},4000);
 </script></body></html>
