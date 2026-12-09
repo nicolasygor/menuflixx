@@ -1,25 +1,93 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cardápio — MenuFlixx</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<div class="topbar"><span id="rname">Carregando…</span><span id="mesaSel"></span></div>
-<div class="feed" id="feed"></div>
+<!-- Tela (a): lista do cardápio, agrupada por categoria -->
+<div id="listView" class="listview">
+  <header class="menu-header">
+    <div class="menu-title">
+      <h1 id="rname">Carregando…</h1>
+      <span id="mesaSel" class="mesa"></span>
+    </div>
+    <div class="callbar">
+      <button id="callTop" class="callbtn">🔔 Chamar garçom</button>
+      <button id="billTop" class="ghost">Pedir a conta</button>
+    </div>
+    <div class="catchips" id="cats"></div>
+  </header>
+  <main id="list" class="dishlist"></main>
+</div>
+
+<!-- Tela (b): story em tela cheia de um só prato -->
+<div id="storyView" class="story" hidden>
+  <div class="story-top">
+    <button id="backBtn" class="ghost story-back">← Voltar para a lista</button>
+    <span id="storyCount" class="story-count"></span>
+    <button id="closeBtn" class="ghost story-close" aria-label="Fechar">✕</button>
+  </div>
+  <div class="story-media" id="storyMedia"></div>
+  <button id="prevBtn" class="story-nav prev" aria-label="Prato anterior">‹</button>
+  <button id="nextBtn" class="story-nav next" aria-label="Próximo prato">›</button>
+  <div class="story-info">
+    <span class="badge" id="storyCat"></span>
+    <h2 id="storyName"></h2>
+    <p id="storyDesc"></p>
+    <p class="price" id="storyPrice"></p>
+    <div class="qtyrow"><button class="ghost qty" id="decBtn">−</button><span class="qtycount" id="storyQty">0</span><button class="qty" id="incBtn">+</button></div>
+    <button id="addBtn">Adicionar ao pedido</button>
+    <p class="muted story-hint">Arraste para o lado ou use ‹ › para ver o próximo prato.</p>
+  </div>
+</div>
+
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
-const q=new URLSearchParams(location.search); const slug=q.get('r'); let mesa=q.get('mesa')||'Mesa 01';
-let dishes=[], cart={};
-async function load(){const d=await api('/api/public/r/'+slug); $('#rname').textContent=d.restaurant.name+' · '+mesa; $('#mesaSel').textContent=mesa; dishes=d.dishes;
- $('#feed').innerHTML=dishes.map((x,i)=>`<section class="slide" data-i="${i}">
-  ${x.video_url?`<video src="${x.video_url}" autoplay muted loop playsinline></video>`:`<img src="${x.photo_url||''}" alt="">`}
-  <div class="info"><span class="badge">${x.category||''}</span><h2>${x.name}</h2><p>${x.description||''}</p><p class="price">${BRL(x.price_cents)}</p>
-  <div class="qtyrow"><button class="ghost qty" onclick="dec(${x.id})">−</button><span class="qtycount" id="qty-${x.id}">0</span><button class="qty" onclick="add(${x.id})">+</button></div>
-  <button onclick="add(${x.id})">Adicionar ao pedido</button></div></section>`).join('') || '<p style="padding:80px 20px">Cardápio vazio.</p>';}
-function add(id){cart[id]=(cart[id]||0)+1; update();}
-function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update();}
-function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')'; for(const x of dishes){const el=document.getElementById('qty-'+x.id); if(el) el.textContent=cart[x.id]||0;}}
+const q=new URLSearchParams(location.search); const slug=q.get('r'); const mesaRaw=q.get('mesa')||'01'; const mesa='Mesa '+mesaRaw.replace(/^Mesa\s*/i,'');
+let dishes=[], cart={}, activeCat='Todos', storyIdx=0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const catsOf=()=>['Todos',...new Set(dishes.map(x=>x.category||'Pratos'))];
+const visible=()=>activeCat==='Todos'?dishes:dishes.filter(x=>(x.category||'Pratos')===activeCat);
+async function load(){const d=await api('/api/public/r/'+slug); $('#rname').textContent=d.restaurant.name; $('#mesaSel').textContent=mesa; dishes=d.dishes; renderCats(); renderList();}
+function renderCats(){$('#cats').innerHTML=catsOf().map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('');}
+function setCat(c){activeCat=c; renderCats(); renderList(); document.getElementById('listView').scrollIntoView();}
+function thumb(x){return x.photo_url?`<img src="${esc(x.photo_url)}" alt="">`:(x.video_url?`<video src="${esc(x.video_url)}" muted playsinline preload="metadata"></video>`:`<div class="thumb-empty">🍽️</div>`);}
+function renderList(){const el=$('#list'); const list=visible();
+ if(!dishes.length){el.innerHTML='<p style="padding:40px 20px">Cardápio vazio.</p>'; return;}
+ if(!list.length){el.innerHTML='<p style="padding:40px 20px">Nada nesta categoria.</p>'; return;}
+ el.innerHTML=catsOf().filter(c=>c!=='Todos'&&(activeCat==='Todos'||activeCat===c)).map(c=>{
+  const items=list.filter(x=>(x.category||'Pratos')===c);
+  if(!items.length) return '';
+  return `<h2 class="cat-title">${esc(c)}</h2>`+items.map(x=>{const i=dishes.indexOf(x); const n=cart[x.id]||0;
+   return `<article class="dishrow" onclick="openStory(${i})">
+    <div class="thumb">${thumb(x)}${x.video_url?'<span class="play">▶</span>':''}</div>
+    <div class="dishinfo"><h3>${esc(x.name)}</h3><p>${esc(x.description||'')}</p><p class="dishprice">${BRL(x.price_cents)}</p></div>
+    <button class="quickadd" onclick="event.stopPropagation();add(${x.id});" aria-label="Adicionar ${esc(x.name)}">+${n?` <span class="quickqty">${n}</span>`:''}</button>
+   </article>`;}).join('');
+ }).join('');}
+function openStory(i){storyIdx=i; showStory();}
+function showStory(){const x=dishes[storyIdx]; if(!x) return;
+ $('#storyMedia').innerHTML=x.video_url?`<video src="${esc(x.video_url)}" autoplay muted loop playsinline></video>`:`<img src="${esc(x.photo_url||'')}" alt="">`;
+ $('#storyCat').textContent=x.category||'Pratos'; $('#storyName').textContent=x.name; $('#storyDesc').textContent=x.description||''; $('#storyPrice').textContent=BRL(x.price_cents);
+ $('#storyCount').textContent=(storyIdx+1)+' de '+dishes.length;
+ $('#storyView').hidden=false; document.body.classList.add('story-open'); update();}
+function closeStory(){$('#storyView').hidden=true; document.body.classList.remove('story-open'); const v=$('#storyMedia video'); if(v) v.pause();}
+function nextStory(){storyIdx=(storyIdx+1)%dishes.length; showStory();}
+function prevStory(){storyIdx=(storyIdx-1+dishes.length)%dishes.length; showStory();}
+function add(id){cart[id]=(cart[id]||0)+1; update(); renderList();}
+function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update(); renderList();}
+function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
 async function sendOrder(){const items=Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})); if(!items.length) return alert('Adicione um prato primeiro.');
- await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items}}); cart={}; update(); alert('Pedido enviado para a cozinha!');}
+ await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
 async function call(type){await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
-$('#send').onclick=sendOrder; $('#call').onclick=()=>call('call_waiter'); $('#bill').onclick=()=>call('bill');
-// swipe / roda do mouse: o feed já tem scroll-snap; setas do teclado também passam de prato
-document.addEventListener('keydown',e=>{const f=$('#feed'); if(e.key==='ArrowDown') f.scrollBy({top:innerHeight,behavior:'smooth'}); if(e.key==='ArrowUp') f.scrollBy({top:-innerHeight,behavior:'smooth'});});
+$('#send').onclick=sendOrder;
+$('#call').onclick=()=>call('call_waiter'); $('#bill').onclick=()=>call('bill');
+$('#callTop').onclick=()=>call('call_waiter'); $('#billTop').onclick=()=>call('bill');
+$('#backBtn').onclick=closeStory; $('#closeBtn').onclick=closeStory;
+$('#nextBtn').onclick=nextStory; $('#prevBtn').onclick=prevStory;
+$('#incBtn').onclick=()=>add(dishes[storyIdx].id);
+$('#decBtn').onclick=()=>dec(dishes[storyIdx].id);
+$('#addBtn').onclick=()=>add(dishes[storyIdx].id);
+// setas do teclado e arraste lateral na tela de story
+document.addEventListener('keydown',e=>{if($('#storyView').hidden) return; if(e.key==='ArrowRight') nextStory(); if(e.key==='ArrowLeft') prevStory(); if(e.key==='Escape') closeStory();});
+let touchX=null;
+$('#storyView').addEventListener('touchstart',e=>{touchX=e.touches[0].clientX;},{passive:true});
+$('#storyView').addEventListener('touchend',e=>{if(touchX===null) return; const dx=e.changedTouches[0].clientX-touchX; touchX=null; if(dx<-50) nextStory(); else if(dx>50) prevStory();},{passive:true});
 load();
 </script></body></html>
