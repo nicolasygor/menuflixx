@@ -10,9 +10,11 @@ async function load(){const d=await api('/api/public/r/'+slug); $('#rname').text
  $('#feed').innerHTML=dishes.map((x,i)=>`<section class="slide" data-i="${i}">
   ${x.video_url?`<video src="${x.video_url}" autoplay muted loop playsinline></video>`:`<img src="${x.photo_url||''}" alt="">`}
   <div class="info"><span class="badge">${x.category||''}</span><h2>${x.name}</h2><p>${x.description||''}</p><p class="price">${BRL(x.price_cents)}</p>
+  <div class="qtyrow"><button class="ghost qty" onclick="dec(${x.id})">−</button><span class="qtycount" id="qty-${x.id}">0</span><button class="qty" onclick="add(${x.id})">+</button></div>
   <button onclick="add(${x.id})">Adicionar ao pedido</button></div></section>`).join('') || '<p style="padding:80px 20px">Cardápio vazio.</p>';}
 function add(id){cart[id]=(cart[id]||0)+1; update();}
-function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')';}
+function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update();}
+function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')'; for(const x of dishes){const el=document.getElementById('qty-'+x.id); if(el) el.textContent=cart[x.id]||0;}}
 async function sendOrder(){const items=Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})); if(!items.length) return alert('Adicione um prato primeiro.');
  await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items}}); cart={}; update(); alert('Pedido enviado para a cozinha!');}
 async function call(type){await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
