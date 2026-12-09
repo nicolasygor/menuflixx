@@ -1,0 +1,5 @@
+node_modules/
+menuflixx.db
+*.db
+.env
+.demo-credentials.txt

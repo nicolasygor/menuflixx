@@ -1,0 +1,23 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cardápio — MenuFlixx</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div class="topbar"><span id="rname">Carregando…</span><span id="mesaSel"></span></div>
+<div class="feed" id="feed"></div>
+<div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
+<script src="/app.js"></script><script>
+const q=new URLSearchParams(location.search); const slug=q.get('r'); let mesa=q.get('mesa')||'Mesa 01';
+let dishes=[], cart={};
+async function load(){const d=await api('/api/public/r/'+slug); $('#rname').textContent=d.restaurant.name+' · '+mesa; $('#mesaSel').textContent=mesa; dishes=d.dishes;
+ $('#feed').innerHTML=dishes.map((x,i)=>`<section class="slide" data-i="${i}">
+  ${x.video_url?`<video src="${x.video_url}" autoplay muted loop playsinline></video>`:`<img src="${x.photo_url||''}" alt="">`}
+  <div class="info"><span class="badge">${x.category||''}</span><h2>${x.name}</h2><p>${x.description||''}</p><p class="price">${BRL(x.price_cents)}</p>
+  <button onclick="add(${x.id})">Adicionar ao pedido</button></div></section>`).join('') || '<p style="padding:80px 20px">Cardápio vazio.</p>';}
+function add(id){cart[id]=(cart[id]||0)+1; update();}
+function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')';}
+async function sendOrder(){const items=Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})); if(!items.length) return alert('Adicione um prato primeiro.');
+ await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items}}); cart={}; update(); alert('Pedido enviado para a cozinha!');}
+async function call(type){await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
+$('#send').onclick=sendOrder; $('#call').onclick=()=>call('call_waiter'); $('#bill').onclick=()=>call('bill');
+// swipe / roda do mouse: o feed já tem scroll-snap; setas do teclado também passam de prato
+document.addEventListener('keydown',e=>{const f=$('#feed'); if(e.key==='ArrowDown') f.scrollBy({top:innerHeight,behavior:'smooth'}); if(e.key==='ArrowUp') f.scrollBy({top:-innerHeight,behavior:'smooth'});});
+load();
+</script></body></html>

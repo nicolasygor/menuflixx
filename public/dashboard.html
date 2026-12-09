@@ -1,0 +1,25 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meu painel — MenuFlixx</title><link rel="stylesheet" href="/style.css"></head>
+<body><div class="wrap"><h1>Meu restaurante</h1><p class="muted">Só você vê e edita o seu restaurante. Cada restaurante tem login, cardápio e painel próprios.</p>
+<div id="msg" class="muted"></div>
+<div class="card" id="createCard"><h2>Criar meu restaurante</h2>
+<label>Nome do restaurante</label><input id="rname" placeholder="Ex.: Bar do Rubinho">
+<label>Endereço na web (slug)</label><input id="rslug" placeholder="bar-do-rubinho">
+<label>PIN da equipe (mín. 4 dígitos — a cozinha usa para abrir o painel)</label><input id="rpin" inputmode="numeric" placeholder="Ex.: 1234">
+<button id="create">Criar restaurante</button></div>
+<div id="mine"></div>
+<p><a href="/">← Voltar</a> · <button class="ghost" onclick="setToken('mf_token',null);location.href='/auth.html'">Sair</button></p></div>
+<script src="/app.js"></script><script>
+const token=getToken('mf_token'); if(!token) location.href='/auth.html';
+async function load(){const d=await api('/api/restaurants/mine',{token}); const el=$('#mine');
+ el.innerHTML=d.restaurants.map(r=>`<div class="card"><h2>${r.name}</h2><p class="muted">Link do cliente: <a href="/cardapio.html?r=${r.slug}&mesa=01" target="_blank">/cardapio.html?r=${r.slug}</a><br>Painel da equipe: <a href="/painel.html?r=${r.slug}" target="_blank">/painel.html?r=${r.slug}</a></p>
+ <div id="dishes-${r.id}">Carregando pratos…</div>
+ <h3>Adicionar prato</h3><label>Nome</label><input id="dn-${r.id}"><label>Descrição</label><input id="dd-${r.id}"><label>Preço (R$)</label><input id="dp-${r.id}" type="number" step="0.01" placeholder="36,00"><label>Foto (URL)</label><input id="dph-${r.id}" placeholder="https://…"><label>Vídeo (URL, opcional)</label><input id="dv-${r.id}" placeholder="https://…mp4">
+ <button onclick="addDish(${r.id})">Adicionar prato</button></div>`).join('') || '<p class="muted">Nenhum restaurante ainda.</p>';
+ for(const r of d.restaurants){const dd=await api(`/api/restaurants/${r.id}/dishes`,{token});
+  document.getElementById('dishes-'+r.id).innerHTML='<table><tr><th>Prato</th><th>Preço</th><th></th></tr>'+dd.dishes.map(x=>`<tr><td>${x.name}</td><td>${BRL(x.price_cents)}</td><td><button class="ghost" onclick="delDish(${r.id},${x.id})">Excluir</button></td></tr>`).join('')+'</table>';}}
+async function addDish(rid){const price=parseFloat(document.getElementById('dp-'+rid).value.replace(',','.'))||0;
+ await api(`/api/restaurants/${rid}/dishes`,{method:'POST',token,body:{name:document.getElementById('dn-'+rid).value,description:document.getElementById('dd-'+rid).value,price_cents:Math.round(price*100),photo_url:document.getElementById('dph-'+rid).value,video_url:document.getElementById('dv-'+rid).value}}); load();}
+async function delDish(rid,did){if(confirm('Excluir este prato?')){await api(`/api/restaurants/${rid}/dishes/${did}`,{method:'DELETE',token}); load();}}
+$('#create').onclick=async()=>{try{await api('/api/restaurants',{method:'POST',token,body:{name:$('#rname').value,slug:$('#rslug').value,staff_pin:$('#rpin').value}}); load();}catch(e){$('#msg').textContent=e.message;}};
+load().catch(e=>{$('#msg').textContent=e.message;});
+</script></body></html>
