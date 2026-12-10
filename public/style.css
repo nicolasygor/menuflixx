@@ -113,3 +113,7 @@ body.delivery .story-info .price{color:#f97316}
 a .wa-btn{display:block}
 /* esconder de verdade: o display:flex do .callbar anulava o hidden no delivery */
 [hidden]{display:none !important}
+/* delivery: logo no meio e nome embaixo da logo */
+body.delivery .menu-header{text-align:center}
+body.delivery .menu-title{display:flex;flex-direction:column;align-items:center}
+body.delivery .rlogo{margin:0 auto 10px}
