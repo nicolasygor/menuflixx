@@ -1,5 +1,5 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Painel da equipe — MenuFlixx</title><link rel="stylesheet" href="/style.css"></head>
-<body><div class="wrap"><h1 id="title">Painel da equipe</h1><p class="muted">Só a equipe deste restaurante vê estes pedidos. Atualiza sozinho a cada 4 segundos.</p>
+<body><div class="wrap"><img id="plogo" class="rlogo" alt="" hidden><h1 id="title">Painel da equipe</h1><p class="muted">Só a equipe deste restaurante vê estes pedidos. Atualiza sozinho a cada 4 segundos.</p>
 <div class="card" id="loginCard"><label>PIN da equipe</label><input id="pin" inputmode="numeric" type="password" placeholder="PIN criado pelo dono do restaurante">
 <button id="enter">Entrar no painel</button><p id="msg" class="muted"></p></div>
 <div id="panel" style="display:none">
@@ -7,6 +7,7 @@
 <div class="stafftabs" id="tabs">
 <button class="chip active" data-filter="all">Todos <span class="tabcount" id="c-all">0</span></button>
 <button class="chip" data-filter="order">Pedidos <span class="tabcount" id="c-order">0</span></button>
+<button class="chip" data-filter="delivery">Delivery <span class="tabcount" id="c-delivery">0</span></button>
 <button class="chip" data-filter="call_waiter">Chamar garçom <span class="tabcount" id="c-call_waiter">0</span></button>
 <button class="chip" data-filter="bill">Pedir a conta <span class="tabcount" id="c-bill">0</span></button>
 <button class="chip" data-filter="attended">Atendidos <span class="tabcount" id="c-attended">0</span></button>
@@ -19,12 +20,20 @@
 const q=new URLSearchParams(location.search); const slug=q.get('r');
 let filter='all';
 let orders=[];
+let restaurantName='';
 let knownOpenIds=new Set();
 let firstLoad=true;
 let soundOn=localStorage.getItem('mf_sound')==='1';
 let audioCtx=null;
-const TYPE_LABEL={order:'Pedido',call_waiter:'Chamar garçom',bill:'Pedir a conta'};
-const TYPE_CLASS={order:'type-order',call_waiter:'type-call',bill:'type-bill'};
+const TYPE_LABEL={order:'Pedido',delivery:'Delivery',call_waiter:'Chamar garçom',bill:'Pedir a conta'};
+const TYPE_CLASS={order:'type-order',delivery:'type-delivery',call_waiter:'type-call',bill:'type-bill'};
+const PAY_LABEL={Pix:'Pix','Cartão na entrega':'Cartão na entrega',Dinheiro:'Dinheiro'};
+function waLink(o){
+ const digits=String(o.customer_phone||'').replace(/\D/g,'');
+ const items=(o.items||[]).map(i=>i.qty+'x '+i.name).join(', ');
+ const msg='Olá '+o.customer_name+'! Aqui é da '+restaurantName+'. Confirmando seu pedido de '+BRL(o.total_cents)+': '+items+'. Endereço: '+o.customer_address+'. Pagamento: '+(PAY_LABEL[o.payment_method]||o.payment_method||'')+'. Obrigado!';
+ return 'https://wa.me/'+digits+'?text='+encodeURIComponent(msg);
+}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function fmtTime(s){if(!s) return ''; const d=new Date(String(s).replace(' ','T')+'Z'); if(!isNaN(d)) return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); return String(s).slice(11,16);}
 function beep(){if(!soundOn) return; try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); const t=audioCtx.currentTime; [[880,0],[1174,0.18]].forEach(([f,off])=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain(); o.frequency.value=f; o.connect(g); g.connect(audioCtx.destination); g.gain.setValueAtTime(0.0001,t+off); g.gain.exponentialRampToValueAtTime(0.25,t+off+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+off+0.16); o.start(t+off); o.stop(t+off+0.18);});}catch(e){}}
@@ -40,15 +49,19 @@ function render(){
  $('#count').textContent=open.length+' abertos';
  $('#c-all').textContent=open.length;
  $('#c-order').textContent=open.filter(o=>o.type==='order').length;
+ $('#c-delivery').textContent=open.filter(o=>o.type==='delivery').length;
  $('#c-call_waiter').textContent=open.filter(o=>o.type==='call_waiter').length;
  $('#c-bill').textContent=open.filter(o=>o.type==='bill').length;
  $('#c-attended').textContent=attended.length;
- const byTable={}; open.forEach(o=>{byTable[o.table_label]=(byTable[o.table_label]||0)+1;});
- $('#tablesummary').textContent=Object.keys(byTable).length?('Mesas com pedidos abertos: '+Object.keys(byTable).sort().map(t=>t+' ('+byTable[t]+')').join(' · ')):'';
+ const byTable={}; open.filter(o=>o.type!=='delivery').forEach(o=>{byTable[o.table_label]=(byTable[o.table_label]||0)+1;});
+ const delCount=open.filter(o=>o.type==='delivery').length;
+ $('#tablesummary').textContent=(Object.keys(byTable).length?('Mesas com pedidos abertos: '+Object.keys(byTable).sort().map(t=>t+' ('+byTable[t]+')').join(' · ')):'')+(delCount?((Object.keys(byTable).length?' · ':'')+'Pedidos delivery abertos: '+delCount):'');
  const btn=$('#attendAll'); const vis=visibleOrders().filter(o=>o.status==='open'); btn.style.display=(filter==='attended'||!vis.length)?'none':'';
  btn.textContent='Atender todos os abertos ('+vis.length+')';
  const list=sorted(visibleOrders());
- $('#orders').innerHTML=list.map(o=>`<div class="card ordercard ${o.status==='open'?'open':'done'}"><div class="orderhead"><span class="mesabig">${esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge ${o.status==='open'?'badge-open':'badge-done'}">${o.status==='open'?'Aberto':'Atendido'}</span></div><div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${o.status==='open'?`<button onclick="attend(${o.id})">Marcar como atendido</button>`:''}</div>`).join('')||'<p class="muted">Nenhum item nesta aba.</p>';
+ $('#orders').innerHTML=list.map(o=>{const isDel=o.type==='delivery';
+  const cust=isDel?`<div class="delivery-info"><b>${esc(o.customer_name||'')}</b><br>📱 ${esc(o.customer_phone||'')}<br>📍 ${esc(o.customer_address||'')}<br>💳 ${esc(PAY_LABEL[o.payment_method]||o.payment_method||'')}</div>`:'';
+  return `<div class="card ordercard ${o.status==='open'?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge ${o.status==='open'?'badge-open':'badge-done'}">${o.status==='open'?'Aberto':'Atendido'}</span></div>${cust}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${o.status==='open'?`<button onclick="attend(${o.id})">Marcar como atendido</button>`:''}</div>`;}).join('')||'<p class="muted">Nenhum item nesta aba.</p>';
 }
 async function load(){try{const d=await api('/api/staff/orders',{token:getToken('mf_staff')});
  $('#loginCard').style.display='none'; $('#panel').style.display='block';
@@ -58,7 +71,8 @@ async function load(){try{const d=await api('/api/staff/orders',{token:getToken(
 }catch(e){$('#loginCard').style.display='block'; $('#panel').style.display='none';}}
 async function attend(id){await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}}); load();}
 $('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>o.status==='open').map(o=>o.id); for(const id of ids){try{await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}});}catch(e){}} load();};
-$('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setToken('mf_staff',d.token); $('#title').textContent='Painel — '+d.restaurant.name; load();}catch(e){$('#msg').textContent=e.message;}};
-if(getToken('mf_staff')) load();
+async function loadLogo(){try{const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name||restaurantName; if(d.restaurant.logo_url){const l=$('#plogo'); l.src=d.restaurant.logo_url; l.hidden=false;}}catch(e){}}
+$('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setToken('mf_staff',d.token); restaurantName=d.restaurant.name; $('#title').textContent='Painel — '+d.restaurant.name; loadLogo(); load();}catch(e){$('#msg').textContent=e.message;}};
+if(getToken('mf_staff')){loadLogo(); load();}
 setInterval(()=>{if(getToken('mf_staff')) load();},4000);
 </script></body></html>

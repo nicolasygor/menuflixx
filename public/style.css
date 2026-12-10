@@ -83,3 +83,31 @@ body.story-open{overflow:hidden}
 .orderitems{margin:4px 0 10px}
 .orderitem{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid #2a3330;font-size:15px}
 .ordertotal{font-weight:800;color:#e8c87a;margin-bottom:12px}
+/* delivery: identidade Nobre Smash — preto, areia e laranja (logo preto/dourado mantida) */
+body.delivery{background:#0d0b09;color:#efe6cf}
+body.delivery .menu-header{background:linear-gradient(180deg,#1c1410 0%,#0d0b09 100%)}
+body.delivery .cat-title{color:#f97316}
+body.delivery .dishrow{background:#1e1a16;border-color:#3a3226}
+body.delivery .dishrow:active{background:#2a241c}
+body.delivery .dishprice{color:#f97316 !important}
+body.delivery .cartbar{background:#0d0b09}
+body.delivery button{background:#f97316;color:#1a0e00}
+body.delivery button.ghost{background:transparent;border:1px solid #6b5d45;color:#efe6cf}
+body.delivery .chip.active{background:#f97316;color:#1a0e00;border-color:#f97316}
+body.delivery .modal-card{background:#1e1a16}
+body.delivery .ordertotal{color:#f97316}
+body.delivery .story-info .price{color:#f97316}
+.rlogo{display:block;max-width:220px;max-height:120px;object-fit:contain;border-radius:12px;margin-bottom:10px}
+.delivery-badge{background:#f97316;color:#1a0e00}
+/* checkout delivery: modal */
+.modal{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.7);display:flex;align-items:flex-end;justify-content:center}
+.modal[hidden]{display:none}
+.modal-card{background:#1c2422;border-radius:18px 18px 0 0;padding:20px;width:100%;max-width:560px;max-height:90dvh;overflow-y:auto}
+.modal-card h2{margin:0 0 12px}
+.modal-card .ghost{margin-top:8px}
+.modal-card button{width:100%;margin-top:6px}
+/* painel: pedido delivery */
+.badge.type-delivery{background:#f97316;color:#1a0e00}
+.delivery-info{background:#241f18;border:1px solid #3a3226;border-radius:10px;padding:12px;margin-bottom:10px;font-size:15px;line-height:1.6}
+.wa-btn{background:#25d366;color:#062b16;margin-bottom:10px;width:100%}
+a .wa-btn{display:block}

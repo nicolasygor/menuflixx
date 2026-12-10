@@ -51,6 +51,34 @@ if (!rest) {
 
 console.log('\n--- ACESSO DEMO (guarde e troque depois) ---');
 console.log(`Login do dono: ${email}`);
+
+// Nobre Smash — hamburgueria delivery (Nicolas e Carol, Araucária/PR).
+// PIN da equipe: NOBRE_STAFF_PIN ou 1234 (definido pelo Nicolas).
+const nobrePin = process.env.NOBRE_STAFF_PIN || '1234';
+let nobre = db.prepare('SELECT * FROM restaurants WHERE slug=?').get('nobre-smash');
+if (!nobre) {
+  const info = db.prepare('INSERT INTO restaurants (owner_user_id, slug, name, logo_url, color_primary, color_accent, staff_pin_hash, mode) VALUES (?,?,?,?,?,?,?,?)')
+    .run(user.id, 'nobre-smash', 'Nobre Smash', '/assets/logo-nobre-smash.jpg', '#0d0b09', '#f97316', bcrypt.hashSync(nobrePin, 10), 'delivery');
+  const rid = Number(info.lastInsertRowid);
+  const dishes = [
+    ['Smash da Casa', 'Dois smash de 90 g, queijo prato derretido, picles e molho especial da casa no pão brioche.', 2990, 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=900&q=80', '', 'Lanches', 0],
+    ['Cheeseburger Clássico', 'Blend 160 g, cheddar cremoso, alface, tomate e maionese da casa.', 2490, 'https://images.unsplash.com/photo-1550547660-d9450f859349?w=900&q=80', '', 'Lanches', 1],
+    ['Bacon Burger', 'Blend 160 g, cheddar, bacon crocante, tomate, alface e cebola roxa.', 3290, 'https://images.unsplash.com/photo-1553979459-d2229ba7433b?w=900&q=80', '', 'Lanches', 2],
+    ['Frango Crocante', 'Peito de frango empanado crocante, queijo prato, alface e molho de alho.', 2690, 'https://images.unsplash.com/photo-1562967914-608f82629710?w=900&q=80', '', 'Lanches', 3],
+    ['Combo Casal', '2 smash com cheddar, fritas com cheddar e farofa de bacon e 2 refrigerantes 200 ml.', 6990, 'https://images.unsplash.com/photo-1571091718767-18b5b1457add?w=900&q=80', '', 'Combos', 4],
+    ['Fritas Rústicas', 'Batatas rústicas douradas com sal grosso e alecrim, acompanha molho da casa.', 1690, 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=900&q=80', '', 'Acompanhamentos', 5],
+    ['Milkshake de Chocolate', 'Milkshake cremoso de chocolate com chantilly e calda de chocolate, 400 ml.', 1890, 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=900&q=80', '', 'Bebidas', 6],
+  ];
+  for (const [name, desc, price, photo, video, cat, ord] of dishes) {
+    db.prepare('INSERT INTO dishes (restaurant_id, name, description, price_cents, photo_url, video_url, category, sort_order) VALUES (?,?,?,?,?,?,?,?)')
+      .run(rid, name, desc, price, photo, video, cat, ord);
+  }
+  console.log('Nobre Smash criada (slug: nobre-smash, delivery, 7 itens, sem mesas).');
+} else {
+  console.log('Nobre Smash já existe.');
+}
+console.log('Cardápio delivery: http://localhost:3000/cardapio.html?r=nobre-smash');
+console.log(`Painel da Nobre Smash: http://localhost:3000/painel.html?r=nobre-smash (PIN ${nobrePin})`);
 console.log(`Senha do dono: ${password}${generated ? '  (gerada agora — não está salva em nenhum arquivo)' : ''}`);
 console.log(`PIN da equipe: ${staffPin}${pinGenerated ? '  (gerado agora)' : ''}`);
 console.log('Cardápio do cliente: http://localhost:3000/cardapio.html?r=bar-do-rubinho&mesa=01');

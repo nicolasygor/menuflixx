@@ -4,10 +4,12 @@
 <div id="listView" class="listview">
   <header class="menu-header">
     <div class="menu-title">
+      <img id="rlogo" class="rlogo" alt="" hidden>
       <h1 id="rname">Carregando…</h1>
       <span id="mesaSel" class="mesa"></span>
+      <span id="deliveryBadge" class="mesa delivery-badge" hidden>🚴 Delivery</span>
     </div>
-    <div class="callbar">
+    <div class="callbar" id="callbar">
       <button id="callTop" class="callbtn">🔔 Chamar garçom</button>
       <button id="billTop" class="ghost">Pedir a conta</button>
     </div>
@@ -37,14 +39,45 @@
   </div>
 </div>
 
+<!-- Checkout delivery -->
+<div id="checkoutModal" class="modal" hidden>
+  <div class="modal-card">
+    <h2>Finalizar pedido — Delivery</h2>
+    <div id="checkoutSummary" class="orderitems"></div>
+    <div class="ordertotal" id="checkoutTotal"></div>
+    <label>Seu nome</label><input id="coName" placeholder="Ex.: Nicolas Ygor" autocomplete="name">
+    <label>WhatsApp</label><input id="coPhone" inputmode="tel" placeholder="Ex.: (41) 99747-8674" autocomplete="tel">
+    <label>Endereço de entrega</label><input id="coAddress" placeholder="Rua, número, bairro, cidade" autocomplete="street-address">
+    <label>Forma de pagamento</label>
+    <select id="coPayment">
+      <option value="">Escolha…</option>
+      <option value="pix">Pix</option>
+      <option value="cartao">Cartão na entrega</option>
+      <option value="dinheiro">Dinheiro</option>
+    </select>
+    <p id="coMsg" class="muted"></p>
+    <button id="coConfirm">Enviar pedido</button>
+    <button id="coCancel" class="ghost">Voltar</button>
+  </div>
+</div>
+
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r'); const mesaRaw=q.get('mesa')||'01'; const mesa='Mesa '+mesaRaw.replace(/^Mesa\s*/i,'');
-let dishes=[], cart={}, activeCat='Todos', storyIdx=0;
+let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const catsOf=()=>['Todos',...new Set(dishes.map(x=>x.category||'Pratos'))];
 const visible=()=>activeCat==='Todos'?dishes:dishes.filter(x=>(x.category||'Pratos')===activeCat);
-async function load(){const d=await api('/api/public/r/'+slug); $('#rname').textContent=d.restaurant.name; $('#mesaSel').textContent=mesa; dishes=d.dishes; renderCats(); renderList();}
+async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name;
+ $('#rname').textContent=restaurantName;
+ isDelivery=d.restaurant.mode==='delivery';
+ if(isDelivery){
+   document.body.classList.add('delivery');
+   $('#mesaSel').hidden=true; $('#callbar').hidden=true; $('#call').hidden=true; $('#bill').hidden=true;
+   $('#deliveryBadge').hidden=false; $('#send').textContent='Ver pedido (0)';
+   if(d.restaurant.logo_url){const l=$('#rlogo'); l.src=d.restaurant.logo_url; l.hidden=false;}
+ } else { $('#mesaSel').textContent=mesa; }
+ dishes=d.dishes; renderCats(); renderList();}
 function renderCats(){$('#cats').innerHTML=catsOf().map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('');}
 function setCat(c){activeCat=c; renderCats(); renderList(); document.getElementById('listView').scrollIntoView();}
 function thumb(x){return x.photo_url?`<img src="${esc(x.photo_url)}" alt="">`:(x.video_url?`<video src="${esc(x.video_url)}" muted playsinline preload="metadata"></video>`:`<div class="thumb-empty">🍽️</div>`);}
@@ -73,12 +106,33 @@ function prevStory(){storyIdx=(storyIdx-1+dishes.length)%dishes.length; showStor
 function add(id){cart[id]=(cart[id]||0)+1; update(); renderList();}
 function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update(); renderList();}
 function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
-async function sendOrder(){const items=Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})); if(!items.length) return alert('Adicione um prato primeiro.');
+function cartItems(){return Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})).filter(i=>i.qty>0);}
+function cartTotal(){return cartItems().reduce((t,i)=>{const d=dishes.find(x=>x.id===i.dish_id); return t+(d?d.price_cents*i.qty:0);},0);}
+async function sendOrder(){
+ const items=cartItems(); if(!items.length) return alert('Adicione um prato primeiro.');
+ if(isDelivery){openCheckout(); return;}
  await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
+function openCheckout(){
+ $('#checkoutSummary').innerHTML=cartItems().map(i=>{const d=dishes.find(x=>x.id===i.dish_id); return `<div class="orderitem"><span>${i.qty}x ${esc(d.name)}</span><span>${BRL(d.price_cents*i.qty)}</span></div>`;}).join('');
+ $('#checkoutTotal').textContent='Total: '+BRL(cartTotal());
+ $('#coMsg').textContent=''; $('#checkoutModal').hidden=false;
+}
+function closeCheckout(){$('#checkoutModal').hidden=true;}
+async function confirmDelivery(){
+ const name=$('#coName').value.trim(), phone=$('#coPhone').value.trim(), address=$('#coAddress').value.trim(), payment=$('#coPayment').value;
+ if(!name||!phone||!address||!payment){$('#coMsg').textContent='Preencha nome, WhatsApp, endereço e forma de pagamento.'; return;}
+ if(phone.replace(/\D/g,'').length<8){$('#coMsg').textContent='Informe um WhatsApp válido.'; return;}
+ try{
+  await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{items:cartItems(),delivery:{name,phone,address,payment}}});
+  cart={}; update(); renderList(); closeStory(); closeCheckout();
+  alert('Pedido enviado! A Nobre Smash vai confirmar com você no WhatsApp.');
+ }catch(e){$('#coMsg').textContent=e.message;}
+}
 async function call(type){await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
 $('#send').onclick=sendOrder;
 $('#call').onclick=()=>call('call_waiter'); $('#bill').onclick=()=>call('bill');
 $('#callTop').onclick=()=>call('call_waiter'); $('#billTop').onclick=()=>call('bill');
+$('#coConfirm').onclick=confirmDelivery; $('#coCancel').onclick=closeCheckout;
 $('#backBtn').onclick=closeStory; $('#closeBtn').onclick=closeStory;
 $('#nextBtn').onclick=nextStory; $('#prevBtn').onclick=prevStory;
 $('#incBtn').onclick=()=>add(dishes[storyIdx].id);

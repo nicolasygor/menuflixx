@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS restaurants (
   slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
   logo_url TEXT DEFAULT '', color_primary TEXT DEFAULT '#1f6f5c',
   color_accent TEXT DEFAULT '#c4a35a', staff_pin_hash TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'mesa',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS dishes (
@@ -50,13 +51,27 @@ CREATE TABLE IF NOT EXISTS orders (
   table_label TEXT NOT NULL DEFAULT 'Mesa 01',
   type TEXT NOT NULL DEFAULT 'order',
   items_json TEXT NOT NULL DEFAULT '[]', total_cents INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  status TEXT NOT NULL DEFAULT 'open',
+  customer_name TEXT DEFAULT '', customer_phone TEXT DEFAULT '',
+  customer_address TEXT DEFAULT '', payment_method TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY, user_id INTEGER, restaurant_id INTEGER,
   kind TEXT NOT NULL DEFAULT 'owner', created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
+// Migrações leves (bancos antigos não têm estas colunas):
+for (const [table, col, def] of [
+  ['restaurants', 'mode', "TEXT NOT NULL DEFAULT 'mesa'"],
+  ['orders', 'customer_name', 'TEXT DEFAULT \'\''],
+  ['orders', 'customer_phone', 'TEXT DEFAULT \'\''],
+  ['orders', 'customer_address', 'TEXT DEFAULT \'\''],
+  ['orders', 'payment_method', 'TEXT DEFAULT \'\''],
+]) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -101,7 +116,7 @@ function checkRestaurantAccess(req, restaurantId) {
   return false;
 }
 function publicRestaurant(slug) {
-  return db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, created_at FROM restaurants WHERE slug=?').get(slug);
+  return db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, created_at FROM restaurants WHERE slug=?').get(slug);
 }
 function dishRow(r) { return { id: r.id, restaurant_id: r.restaurant_id, name: r.name, description: r.description, price_cents: r.price_cents, photo_url: r.photo_url, video_url: r.video_url, category: r.category, active: !!r.active, sort_order: r.sort_order }; }
 
@@ -132,28 +147,31 @@ app.get('/api/auth/me', authOwner, (req, res) => {
 
 // ---------- restaurantes (dono) ----------
 app.post('/api/restaurants', authOwner, (req, res) => {
-  const { name, slug, staff_pin, color_primary, color_accent, logo_url } = req.body || {};
+  const { name, slug, staff_pin, color_primary, color_accent, logo_url, mode } = req.body || {};
   if (!name || !/^\d{4,}$/.test(String(staff_pin || ''))) return res.status(400).json({ error: 'Informe o nome do restaurante e um PIN da equipe com no mínimo 4 dígitos.' });
   const s = slugify(slug || name);
+  const m = mode === 'delivery' ? 'delivery' : 'mesa';
   if (db.prepare('SELECT id FROM restaurants WHERE slug=?').get(s)) return res.status(409).json({ error: 'Este endereço (slug) já está em uso. Escolha outro.' });
-  const info = db.prepare('INSERT INTO restaurants (owner_user_id, slug, name, logo_url, color_primary, color_accent, staff_pin_hash) VALUES (?,?,?,?,?,?,?)')
-    .run(req.user.user_id, s, name, logo_url || '', color_primary || '#1f6f5c', color_accent || '#c4a35a', bcrypt.hashSync(String(staff_pin), 10));
+  const info = db.prepare('INSERT INTO restaurants (owner_user_id, slug, name, logo_url, color_primary, color_accent, staff_pin_hash, mode) VALUES (?,?,?,?,?,?,?,?)')
+    .run(req.user.user_id, s, name, logo_url || '', color_primary || '#1f6f5c', color_accent || '#c4a35a', bcrypt.hashSync(String(staff_pin), 10), m);
   const id = Number(info.lastInsertRowid);
-  for (let i = 1; i <= 5; i++) db.prepare('INSERT INTO tables_tbl (restaurant_id, label) VALUES (?,?)').run(id, 'Mesa ' + String(i).padStart(2, '0'));
-  res.json({ restaurant: { id, slug: s, name } });
+  // Delivery não tem mesas; restaurante com mesas cria Mesas 01–05.
+  if (m === 'mesa') for (let i = 1; i <= 5; i++) db.prepare('INSERT INTO tables_tbl (restaurant_id, label) VALUES (?,?)').run(id, 'Mesa ' + String(i).padStart(2, '0'));
+  res.json({ restaurant: { id, slug: s, name, mode: m } });
 });
 app.get('/api/restaurants/mine', authOwner, (req, res) => {
-  const rows = db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, created_at FROM restaurants WHERE owner_user_id=? ORDER BY id').all(req.user.user_id);
+  const rows = db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, created_at FROM restaurants WHERE owner_user_id=? ORDER BY id').all(req.user.user_id);
   res.json({ restaurants: rows });
 });
 app.put('/api/restaurants/:id', authOwner, (req, res) => {
   const id = Number(req.params.id);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Este restaurante não é seu.' });
-  const { name, color_primary, color_accent, logo_url, staff_pin } = req.body || {};
+  const { name, color_primary, color_accent, logo_url, staff_pin, mode } = req.body || {};
   if (name) db.prepare('UPDATE restaurants SET name=? WHERE id=?').run(name, id);
   if (color_primary) db.prepare('UPDATE restaurants SET color_primary=? WHERE id=?').run(color_primary, id);
   if (color_accent) db.prepare('UPDATE restaurants SET color_accent=? WHERE id=?').run(color_accent, id);
   if (logo_url !== undefined) db.prepare('UPDATE restaurants SET logo_url=? WHERE id=?').run(logo_url, id);
+  if (mode === 'mesa' || mode === 'delivery') db.prepare('UPDATE restaurants SET mode=? WHERE id=?').run(mode, id);
   if (staff_pin) db.prepare('UPDATE restaurants SET staff_pin_hash=? WHERE id=?').run(bcrypt.hashSync(String(staff_pin), 10), id);
   res.json({ ok: true });
 });
@@ -247,8 +265,20 @@ app.get('/api/public/r/:slug', (req, res) => {
 app.post('/api/public/r/:slug/orders', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
-  const { table_label, items, type } = req.body || {};
+  const { table_label, items, type, delivery } = req.body || {};
   if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'Pedido vazio.' });
+  const isDelivery = r.mode === 'delivery';
+  // Delivery: nome, WhatsApp, endereço e pagamento são obrigatórios.
+  let cust = { name: '', phone: '', address: '', payment: '' };
+  if (isDelivery) {
+    const d = delivery || {};
+    const pay = String(d.payment || '').toLowerCase();
+    const payMap = { pix: 'Pix', cartao: 'Cartão na entrega', dinheiro: 'Dinheiro' };
+    if (!String(d.name || '').trim() || !String(d.phone || '').trim() || !String(d.address || '').trim() || !payMap[pay]) {
+      return res.status(400).json({ error: 'Informe nome, WhatsApp, endereço de entrega e forma de pagamento.' });
+    }
+    cust = { name: String(d.name).trim(), phone: String(d.phone).trim(), address: String(d.address).trim(), payment: payMap[pay] };
+  }
   let total = 0; const norm = [];
   for (const it of items) {
     const d = db.prepare('SELECT * FROM dishes WHERE id=? AND restaurant_id=? AND active=1').get(Number(it.dish_id), r.id);
@@ -257,13 +287,14 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
     total += d.price_cents * qty;
     norm.push({ dish_id: d.id, name: d.name, qty, price_cents: d.price_cents });
   }
-  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents) VALUES (?,?,?,?,?)')
-    .run(r.id, table_label || 'Mesa 01', type || 'order', JSON.stringify(norm), total);
+  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, customer_name, customer_phone, customer_address, payment_method) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, cust.name, cust.phone, cust.address, cust.payment);
   res.json({ ok: true, order_id: Number(info.lastInsertRowid), total_cents: total });
 });
 app.post('/api/public/r/:slug/call', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  if (r.mode === 'delivery') return res.status(400).json({ error: 'Delivery não tem chamar garçom nem pedir a conta.' });
   const { table_label, type } = req.body || {};
   if (!['call_waiter', 'bill'].includes(type)) return res.status(400).json({ error: 'Tipo inválido.' });
   const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents) VALUES (?,?,?,?,0)')
