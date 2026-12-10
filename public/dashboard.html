@@ -11,16 +11,48 @@
 <p><a href="/">← Voltar</a> · <button class="ghost" onclick="setToken('mf_token',null);location.href='/auth.html'">Sair</button></p></div>
 <script src="/app.js"></script><script>
 const token=getToken('mf_token'); if(!token) location.href='/auth.html';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let dishesByRestaurant={}; // rid -> [pratos] (para preencher o formulário de edição sem injetar texto no HTML)
+let editing={}; // rid -> dishId em edição, ou null
 async function load(){const d=await api('/api/restaurants/mine',{token}); const el=$('#mine');
- el.innerHTML=d.restaurants.map(r=>`<div class="card"><h2>${r.name}</h2><p><span class="badge ${r.mode==='delivery'?'type-delivery':'type-order'}">${r.mode==='delivery'?'🚴 Delivery':'🍽️ Mesas'}</span></p><p class="muted">Link do cliente: <a href="/cardapio.html?r=${r.slug}${r.mode==='delivery'?'':'&mesa=01'}" target="_blank">/cardapio.html?r=${r.slug}${r.mode==='delivery'?'':'&mesa=01'}</a><br>Painel da equipe: <a href="/painel.html?r=${r.slug}" target="_blank">/painel.html?r=${r.slug}</a></p>
+ el.innerHTML=d.restaurants.map(r=>`<div class="card"><h2>${esc(r.name)}</h2><p><span class="badge ${r.mode==='delivery'?'type-delivery':'type-order'}">${r.mode==='delivery'?'🚴 Delivery':'🍽️ Mesas'}</span></p><p class="muted">Link do cliente: <a href="/cardapio.html?r=${r.slug}${r.mode==='delivery'?'':'&mesa=01'}" target="_blank">/cardapio.html?r=${r.slug}${r.mode==='delivery'?'':'&mesa=01'}</a><br>Painel da equipe: <a href="/painel.html?r=${r.slug}" target="_blank">/painel.html?r=${r.slug}</a></p>
  <div id="dishes-${r.id}">Carregando pratos…</div>
- <h3>Adicionar prato</h3><label>Nome</label><input id="dn-${r.id}"><label>Descrição</label><input id="dd-${r.id}"><label>Preço (R$)</label><input id="dp-${r.id}" type="number" step="0.01" placeholder="36,00"><label>Categoria</label><input id="dc-${r.id}" placeholder="Ex.: Entradas, Petiscos, Pratos"><label>Foto (URL)</label><input id="dph-${r.id}" placeholder="https://…"><label>Vídeo (URL, opcional)</label><input id="dv-${r.id}" placeholder="https://…mp4">
- <button onclick="addDish(${r.id})">Adicionar prato</button></div>`).join('') || '<p class="muted">Nenhum restaurante ainda.</p>';
- for(const r of d.restaurants){const dd=await api(`/api/restaurants/${r.id}/dishes`,{token});
-  document.getElementById('dishes-'+r.id).innerHTML='<table><tr><th>Prato</th><th>Categoria</th><th>Preço</th><th></th></tr>'+dd.dishes.map(x=>`<tr><td>${x.name}</td><td>${x.category||'Pratos'}</td><td>${BRL(x.price_cents)}</td><td><button class="ghost" onclick="delDish(${r.id},${x.id})">Excluir</button></td></tr>`).join('')+'</table>';}}
-async function addDish(rid){const price=parseFloat(document.getElementById('dp-'+rid).value.replace(',','.'))||0;
- await api(`/api/restaurants/${rid}/dishes`,{method:'POST',token,body:{name:document.getElementById('dn-'+rid).value,description:document.getElementById('dd-'+rid).value,price_cents:Math.round(price*100),category:document.getElementById('dc-'+rid).value||'Pratos',photo_url:document.getElementById('dph-'+rid).value,video_url:document.getElementById('dv-'+rid).value}}); load();}
-async function delDish(rid,did){if(confirm('Excluir este prato?')){await api(`/api/restaurants/${rid}/dishes/${did}`,{method:'DELETE',token}); load();}}
+ <h3 id="dishFormTitle-${r.id}">Adicionar prato</h3><label>Nome</label><input id="dn-${r.id}"><label>Descrição</label><input id="dd-${r.id}"><label>Preço (R$)</label><input id="dp-${r.id}" type="number" step="0.01" placeholder="36,00"><label>Categoria</label><input id="dc-${r.id}" placeholder="Ex.: Entradas, Petiscos, Pratos"><label>Foto (URL)</label><input id="dph-${r.id}" placeholder="https://…"><label>Vídeo (URL, opcional)</label><input id="dv-${r.id}" placeholder="https://…mp4">
+ <button id="dishSubmit-${r.id}" onclick="saveDish(${r.id})">Adicionar prato</button> <button id="dishCancel-${r.id}" class="ghost" onclick="cancelEdit(${r.id})" hidden>Cancelar</button></div>`).join('') || '<p class="muted">Nenhum restaurante ainda.</p>';
+ for(const r of d.restaurants){await loadDishes(r.id);}}
+async function loadDishes(rid){const dd=await api(`/api/restaurants/${rid}/dishes`,{token});
+ dishesByRestaurant[rid]=dd.dishes;
+ const box=document.getElementById('dishes-'+rid); if(!box) return;
+ box.innerHTML='<table><tr><th>Prato</th><th>Categoria</th><th>Preço</th><th></th></tr>'+dd.dishes.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.category||'Pratos')}</td><td>${BRL(x.price_cents)}</td><td><button onclick="editDish(${rid},${x.id})">Editar</button> <button class="ghost" onclick="delDish(${rid},${x.id})">Excluir</button></td></tr>`).join('')+'</table>';}
+function dishFormValues(rid){const price=parseFloat(document.getElementById('dp-'+rid).value.replace(',','.'))||0;
+ return {name:document.getElementById('dn-'+rid).value,description:document.getElementById('dd-'+rid).value,price_cents:Math.round(price*100),category:document.getElementById('dc-'+rid).value||'Pratos',photo_url:document.getElementById('dph-'+rid).value,video_url:document.getElementById('dv-'+rid).value};}
+function resetDishForm(rid){editing[rid]=null;
+ ['dn','dd','dp','dc','dph','dv'].forEach(p=>{document.getElementById(p+'-'+rid).value='';});
+ document.getElementById('dishFormTitle-'+rid).textContent='Adicionar prato';
+ document.getElementById('dishSubmit-'+rid).textContent='Adicionar prato';
+ document.getElementById('dishCancel-'+rid).hidden=true;}
+function editDish(rid,did){const x=(dishesByRestaurant[rid]||[]).find(d=>d.id===did); if(!x) return;
+ editing[rid]=did;
+ document.getElementById('dn-'+rid).value=x.name||'';
+ document.getElementById('dd-'+rid).value=x.description||'';
+ document.getElementById('dp-'+rid).value=(x.price_cents/100).toFixed(2);
+ document.getElementById('dc-'+rid).value=x.category||'Pratos';
+ document.getElementById('dph-'+rid).value=x.photo_url||'';
+ document.getElementById('dv-'+rid).value=x.video_url||'';
+ document.getElementById('dishFormTitle-'+rid).textContent='Editar prato: '+x.name;
+ document.getElementById('dishSubmit-'+rid).textContent='Salvar alterações';
+ document.getElementById('dishCancel-'+rid).hidden=false;
+ document.getElementById('dishFormTitle-'+rid).scrollIntoView({behavior:'smooth',block:'center'});
+ $('#msg').textContent='Editando "'+x.name+'". Altere os campos e clique em "Salvar alterações".';}
+function cancelEdit(rid){resetDishForm(rid); $('#msg').textContent='Edição cancelada.';}
+async function saveDish(rid){const body=dishFormValues(rid);
+ try{
+  if(editing[rid]){await api(`/api/restaurants/${rid}/dishes/${editing[rid]}`,{method:'PUT',token,body}); $('#msg').textContent='Prato atualizado! ✅';}
+  else{await api(`/api/restaurants/${rid}/dishes`,{method:'POST',token,body}); $('#msg').textContent='Prato adicionado! ✅';}
+ }catch(e){$('#msg').textContent=e.message; return;}
+ resetDishForm(rid); await loadDishes(rid);}
+async function addDish(rid){return saveDish(rid);} // compat: botão antigo chamava addDish
+async function delDish(rid,did){if(confirm('Excluir este prato?')){await api(`/api/restaurants/${rid}/dishes/${did}`,{method:'DELETE',token}); if(editing[rid]===did) resetDishForm(rid); $('#msg').textContent='Prato excluído.'; await loadDishes(rid);}}
 $('#create').onclick=async()=>{try{await api('/api/restaurants',{method:'POST',token,body:{name:$('#rname').value,slug:$('#rslug').value,staff_pin:$('#rpin').value,mode:$('#rmode').value}}); load();}catch(e){$('#msg').textContent=e.message;}};
 load().catch(e=>{$('#msg').textContent=e.message;});
 </script></body></html>
