@@ -111,3 +111,5 @@ body.delivery .story-info .price{color:#f97316}
 .delivery-info{background:#241f18;border:1px solid #3a3226;border-radius:10px;padding:12px;margin-bottom:10px;font-size:15px;line-height:1.6}
 .wa-btn{background:#25d366;color:#062b16;margin-bottom:10px;width:100%}
 a .wa-btn{display:block}
+/* esconder de verdade: o display:flex do .callbar anulava o hidden no delivery */
+[hidden]{display:none !important}
