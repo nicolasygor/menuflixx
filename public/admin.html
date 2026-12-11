@@ -25,6 +25,21 @@
   .admin-open{display:inline-block;padding:3px 10px;border-radius:999px;background:#14532d;color:#fff;font-size:13px;font-weight:700}
   .admin-orders{margin-top:14px}
   .admin-order{border-top:1px solid rgba(255,255,255,.12);padding:10px 0}
+  /* Modal próprio do admin (sem prompt/confirm/alert nativos) */
+  .admin-modal-overlay{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;padding:20px}
+  .admin-modal-overlay[hidden]{display:none}
+  .admin-modal-card{position:relative;background:linear-gradient(180deg,#1a2420,#141c19);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:24px;max-width:460px;width:100%;box-shadow:0 18px 48px rgba(0,0,0,.6);color:#f4f1e8}
+  .admin-modal-card h2{margin:0 36px 10px 0}
+  .admin-modal-body{margin:0 0 14px;line-height:1.55;color:#d8ddd9;white-space:pre-line}
+  .admin-modal-field{margin:0 0 12px}
+  .admin-modal-field label{display:block;margin-bottom:6px}
+  .admin-modal-field input{width:100%;box-sizing:border-box}
+  .admin-modal-summary{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(201,164,92,.35);border-radius:14px;background:rgba(201,164,92,.1);line-height:1.55;word-break:break-word}
+  .admin-modal-error{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(248,113,113,.5);border-radius:14px;background:rgba(127,29,29,.35);color:#fecaca;line-height:1.5}
+  .admin-modal-actions{display:flex;gap:10px;flex-wrap:wrap}
+  .admin-modal-actions button{flex:1 1 150px}
+  .admin-modal-actions button:disabled{opacity:.45;cursor:not-allowed;transform:none}
+  .admin-modal-close{position:absolute;top:12px;right:12px;width:38px;height:38px;padding:0!important;border-radius:999px}
 </style>
 </head>
 <body class="platform">
@@ -35,6 +50,23 @@
   <div id="list"></div>
   <div id="ordersPanel"></div>
   <p><a href="/">← Voltar</a> · <a href="/dashboard.html">Meu painel</a></p>
+</div>
+<div id="adminModal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+  <div class="admin-modal-card">
+    <button id="adminModalClose" class="ghost admin-modal-close" type="button" aria-label="Fechar">✕</button>
+    <h2 id="adminModalTitle"></h2>
+    <p id="adminModalBody" class="admin-modal-body"></p>
+    <div id="adminModalField" class="admin-modal-field" hidden>
+      <label id="adminModalLabel" for="adminModalInput"></label>
+      <input id="adminModalInput" autocomplete="off">
+    </div>
+    <p id="adminModalSummary" class="admin-modal-summary" hidden></p>
+    <p id="adminModalError" class="admin-modal-error" role="alert" hidden></p>
+    <div class="admin-modal-actions">
+      <button id="adminModalCancel" class="ghost" type="button">Cancelar</button>
+      <button id="adminModalConfirm" type="button">Confirmar</button>
+    </div>
+  </div>
 </div>
 <script src="/app.js"></script>
 <script>
@@ -102,36 +134,144 @@ async function showOrders(id) {
   </section>`;
 }
 
-async function toggleBlock(r, blocked) {
+// Modal próprio (tema escuro da plataforma) no lugar dos diálogos
+// nativos do navegador, que são brancos e fecham sozinhos na automação.
+// options: {title, body, confirmLabel, danger, input:{label,placeholder,type},
+//           summary(value)->texto, validate(value)->bool, onConfirm(value)}
+// Se onConfirm lançar erro (ex.: conta de destino não existe), o modal
+// continua aberto mostrando o erro — nada é dado como feito.
+let adminModalState = null;
+let adminModalReturnFocus = null;
+
+function refreshAdminModal() {
+  const st = adminModalState;
+  if (!st) return;
+  const value = st.input ? $('#adminModalInput').value : '';
+  const summary = st.summary ? st.summary(value) : '';
+  $('#adminModalSummary').hidden = !summary;
+  $('#adminModalSummary').textContent = summary || '';
+  $('#adminModalConfirm').disabled = st.busy || (st.validate ? !st.validate(value) : false);
+  $('#adminModalCancel').disabled = st.busy;
+  $('#adminModalClose').disabled = st.busy;
+  $('#adminModalInput').disabled = st.busy;
+}
+
+function openAdminModal(options) {
+  adminModalState = { ...options, busy: false };
+  adminModalReturnFocus = document.activeElement;
+  $('#adminModalTitle').textContent = options.title;
+  $('#adminModalBody').textContent = options.body || '';
+  $('#adminModalField').hidden = !options.input;
+  if (options.input) {
+    $('#adminModalLabel').textContent = options.input.label;
+    const input = $('#adminModalInput');
+    input.type = options.input.type || 'text';
+    input.placeholder = options.input.placeholder || '';
+    input.value = '';
+  }
+  $('#adminModalError').hidden = true;
+  $('#adminModalError').textContent = '';
+  const confirmBtn = $('#adminModalConfirm');
+  confirmBtn.textContent = options.confirmLabel || 'Confirmar';
+  confirmBtn.classList.toggle('admin-danger', !!options.danger);
+  $('#adminModal').hidden = false;
+  refreshAdminModal();
+  (options.input ? $('#adminModalInput') : confirmBtn).focus();
+}
+
+function closeAdminModal() {
+  if (adminModalState && adminModalState.busy) return;
+  adminModalState = null;
+  $('#adminModal').hidden = true;
+  if (adminModalReturnFocus && adminModalReturnFocus.focus) adminModalReturnFocus.focus();
+}
+
+$('#adminModalInput').addEventListener('input', refreshAdminModal);
+$('#adminModalInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !$('#adminModalConfirm').disabled) $('#adminModalConfirm').click();
+});
+$('#adminModalCancel').addEventListener('click', closeAdminModal);
+$('#adminModalClose').addEventListener('click', closeAdminModal);
+$('#adminModal').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeAdminModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('#adminModal').hidden) closeAdminModal();
+});
+$('#adminModalConfirm').addEventListener('click', async () => {
+  const st = adminModalState;
+  if (!st || st.busy) return;
+  const value = st.input ? $('#adminModalInput').value : '';
+  if (st.validate && !st.validate(value)) return;
+  st.busy = true;
+  $('#adminModalError').hidden = true;
+  refreshAdminModal();
+  try {
+    await st.onConfirm(value);
+    st.busy = false;
+    closeAdminModal();
+  } catch (err) {
+    st.busy = false;
+    $('#adminModalError').textContent = err.message;
+    $('#adminModalError').hidden = false;
+    refreshAdminModal();
+  }
+});
+
+function toggleBlock(r, blocked) {
   const verb = blocked ? 'bloquear' : 'desbloquear';
-  if (!confirm(`Tem certeza que quer ${verb} o restaurante "${r.name}"?` + (blocked ? '\n\nEle para de aceitar pedidos novos e o cardápio mostra fechado/pausado. Nada é apagado.' : ''))) return;
-  await api('/api/admin/restaurants/' + r.id + (blocked ? '/block' : '/unblock'), { method: 'POST', token, body: {} });
-  $('#msg').textContent = blocked ? `Restaurante "${r.name}" bloqueado.` : `Restaurante "${r.name}" desbloqueado.`;
-  await loadRestaurants();
+  openAdminModal({
+    title: (blocked ? 'Bloquear' : 'Desbloquear') + ' restaurante',
+    body: `Tem certeza que quer ${verb} o restaurante "${r.name}"?` + (blocked ? '\n\nEle para de aceitar pedidos novos e o cardápio mostra fechado/pausado. Nada é apagado.' : ''),
+    confirmLabel: blocked ? 'Bloquear' : 'Desbloquear',
+    danger: blocked,
+    onConfirm: async () => {
+      await api('/api/admin/restaurants/' + r.id + (blocked ? '/block' : '/unblock'), { method: 'POST', token, body: {} });
+      $('#msg').textContent = blocked ? `Restaurante "${r.name}" bloqueado.` : `Restaurante "${r.name}" desbloqueado.`;
+      await loadRestaurants();
+    },
+  });
 }
 
-async function transferRestaurant(r) {
-  const email = prompt(`Transferir o restaurante "${r.name}" para outra conta.\n\nInforme o e-mail da conta de destino (a conta precisa já existir):`);
-  if (email === null) return;
-  const dest = email.trim().toLowerCase();
-  if (!dest) { $('#msg').textContent = 'Informe o e-mail da conta de destino.'; return; }
-  if (!confirm(`Transferir "${r.name}" de ${r.owner_email} para ${dest}?\n\nO restaurante inteiro (cardápio, pedidos e relatórios) passa a ser da conta nova, e o dono atual perde o acesso de dono a ele. O PIN da equipe continua o mesmo.`)) return;
-  const d = await api('/api/admin/restaurants/' + r.id + '/transfer', { method: 'POST', token, body: { email: dest } });
-  $('#ordersPanel').innerHTML = '';
-  $('#msg').textContent = `Restaurante "${r.name}" transferido para ${d.to_email}.`;
-  await loadRestaurants();
+function transferRestaurant(r) {
+  openAdminModal({
+    title: 'Transferir restaurante',
+    body: `Transferir o restaurante "${r.name}" para outra conta. A conta de destino precisa já existir.`,
+    input: { label: 'E-mail da conta de destino', placeholder: 'dono@exemplo.com', type: 'email' },
+    summary: (value) => {
+      const dest = value.trim().toLowerCase();
+      return `De: ${r.owner_email}\nPara: ${dest || '…'}\n\nO restaurante inteiro (cardápio, pedidos e relatórios) passa a ser da conta nova, e o dono atual perde o acesso de dono a ele. O PIN da equipe continua o mesmo.`;
+    },
+    validate: (value) => {
+      const dest = value.trim().toLowerCase();
+      return /^\S+@\S+\.\S+$/.test(dest) && dest !== String(r.owner_email || '').toLowerCase();
+    },
+    confirmLabel: 'Transferir',
+    onConfirm: async (value) => {
+      const dest = value.trim().toLowerCase();
+      const d = await api('/api/admin/restaurants/' + r.id + '/transfer', { method: 'POST', token, body: { email: dest } });
+      $('#ordersPanel').innerHTML = '';
+      $('#msg').textContent = `Restaurante "${r.name}" transferido para ${d.to_email}.`;
+      await loadRestaurants();
+    },
+  });
 }
 
-async function deleteRestaurant(r) {
-  // Confirmação forte em duas etapas: aviso + digitar o nome exato.
+function deleteRestaurant(r) {
+  // Confirmação forte: digitar o nome exato (botão só libera então).
   // O servidor confere o nome de novo — não é só trava de navegador.
-  if (!confirm(`APAGAR o restaurante "${r.name}" de vez?\n\nIsso apaga cardápio, pedidos e relatórios dele. Não dá para desfazer.`)) return;
-  const typed = prompt(`Para confirmar, digite o nome exato do restaurante:\n\n${r.name}`);
-  if (typed === null) return;
-  await api('/api/admin/restaurants/' + r.id, { method: 'DELETE', token, body: { confirm_name: typed.trim() } });
-  $('#ordersPanel').innerHTML = '';
-  $('#msg').textContent = `Restaurante "${r.name}" apagado.`;
-  await loadRestaurants();
+  openAdminModal({
+    title: 'Apagar restaurante',
+    body: `APAGAR o restaurante "${r.name}" de vez?\n\nIsso apaga cardápio, pedidos e relatórios dele. Não dá para desfazer.`,
+    input: { label: `Para confirmar, digite o nome exato: ${r.name}`, placeholder: r.name, type: 'text' },
+    validate: (value) => value.trim() === r.name,
+    confirmLabel: 'Apagar de vez',
+    danger: true,
+    onConfirm: async (value) => {
+      await api('/api/admin/restaurants/' + r.id, { method: 'DELETE', token, body: { confirm_name: value.trim() } });
+      $('#ordersPanel').innerHTML = '';
+      $('#msg').textContent = `Restaurante "${r.name}" apagado.`;
+      await loadRestaurants();
+    },
+  });
 }
 
 $('#list').addEventListener('click', async (e) => {
