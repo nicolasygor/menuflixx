@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS tables_tbl (
 const email = (process.env.DEMO_EMAIL || 'demo@menuflixx.local').toLowerCase();
 const password = process.env.DEMO_PASSWORD || crypto.randomBytes(9).toString('base64url');
 const generated = !process.env.DEMO_PASSWORD;
-const staffPin = process.env.DEMO_STAFF_PIN || String(Math.floor(1000 + Math.random() * 9000));
+const staffPin = process.env.DEMO_STAFF_PIN || String(crypto.randomInt(100000, 1000000));
 const pinGenerated = !process.env.DEMO_STAFF_PIN;
 
 let user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
@@ -89,8 +89,10 @@ console.log('\n--- ACESSO DEMO (guarde e troque depois) ---');
 console.log(`Login do dono: ${email}`);
 
 // Nobre Smash — hamburgueria delivery (Nicolas e Carol, Araucária/PR).
-// PIN da equipe: NOBRE_STAFF_PIN ou 1234 (definido pelo Nicolas).
-const nobrePin = process.env.NOBRE_STAFF_PIN || '1234';
+// PIN da equipe: NOBRE_STAFF_PIN ou um PIN forte gerado agora e impresso
+// no fim (nada de PIN fraco padrão tipo 1234 — quem recriar o banco
+// define o PIN pela variável ou guarda o gerado e troca no painel).
+const nobrePin = process.env.NOBRE_STAFF_PIN || String(crypto.randomInt(100000, 1000000));
 let nobre = db.prepare('SELECT * FROM restaurants WHERE slug=?').get('nobre-smash');
 if (!nobre) {
   const info = db.prepare('INSERT INTO restaurants (owner_user_id, slug, name, logo_url, color_primary, color_accent, staff_pin_hash, mode) VALUES (?,?,?,?,?,?,?,?)')

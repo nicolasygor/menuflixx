@@ -48,7 +48,7 @@ O `npm run seed` cria o dono demo e imprime a senha e o PIN **uma
 as credenciais, rode assim:
 
 ```bash
-DEMO_EMAIL=voce@menuflixx.com.br DEMO_PASSWORD='uma-senha-forte' DEMO_STAFF_PIN=1234 npm run seed
+DEMO_EMAIL=voce@menuflixx.com.br DEMO_PASSWORD='uma-senha-forte' DEMO_STAFF_PIN=482916 npm run seed
 ```
 
 Para o administrador da plataforma (Nicolas), defina antes de criar
@@ -58,7 +58,9 @@ a conta:
 ADMIN_EMAIL=nicolasygor34@gmail.com
 ```
 
-Quem criar conta com esse e-mail vira `admin` e vê `/admin.html`.
+Só o **primeiro** usuário da base vira `admin` (se o e-mail bater com
+`ADMIN_EMAIL`) e vê `/admin.html`. Cadastrar esse e-mail depois, com a
+base já tendo usuários, cria uma conta comum — não vira admin.
 
 ## Testar no navegador (fluxo completo)
 
@@ -83,7 +85,7 @@ curl -s -X POST localhost:3000/api/auth/signup -H 'Content-Type: application/jso
 # 2. criar restaurante (PIN da equipe)
 curl -s -X POST localhost:3000/api/restaurants -H "Authorization: Bearer TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Bar do Rubinho","slug":"bar-do-rubinho","staff_pin":"1234"}'
+  -d '{"name":"Bar do Rubinho","slug":"bar-do-rubinho","staff_pin":"482916"}'
 # 3. cardápio público
 curl -s localhost:3000/api/public/r/bar-do-rubinho
 # 4. pedido do cliente (use o id do prato)
@@ -92,7 +94,7 @@ curl -s -X POST localhost:3000/api/public/r/bar-do-rubinho/orders \
   -d '{"table_label":"Mesa 01","items":[{"dish_id":1,"qty":1}]}'
 # 5. painel da equipe (PIN)
 curl -s -X POST localhost:3000/api/public/r/bar-do-rubinho/staff-login \
-  -H 'Content-Type: application/json' -d '{"pin":"1234"}'
+  -H 'Content-Type: application/json' -d '{"pin":"482916"}'
 ```
 
 Ou rode o teste automático (não precisa de navegador):
@@ -180,3 +182,21 @@ e prova o isolamento entre restaurantes.
 - **Notificação em tempo real:** o painel atualiza por polling a cada
   4 s (funciona, mas não apita). Som/vibração e WebSocket ficam para
   depois.
+
+## Segurança e privacidade
+
+- Senhas (dono e cliente) e PIN da equipe só com hash bcrypt; token de
+  sessão assinado e com expiração (dono 7 dias, equipe/cliente 30 dias).
+- Limite de tentativas: 10 falhas de login/PIN em 15 min por IP+alvo
+  bloqueiam temporariamente (429). Cadastro e pedido público também têm
+  teto anti-spam. Os contadores ficam na memória do processo.
+- PIN da equipe novo precisa ser forte: 6 a 12 dígitos, sem sequência
+  óbvia (123456) nem repetição (111111, 121212). PIN antigo continua
+  valendo até o dono trocar no painel — troque PINs fracos (ex.: 1234).
+- Cliente apaga a própria conta em "Meus pedidos" → "Apagar minha
+  conta" (com senha): conta e favoritos somem, pedidos antigos são
+  anonimizados e o relatório do dono continua certo.
+- Página pública de privacidade em `/privacidade.html`, linkada no
+  cardápio, no cadastro e nas páginas da plataforma.
+- Cabeçalhos de segurança (CSP, X-Frame-Options, Referrer-Policy,
+  nosniff, HSTS em HTTPS) em todas as respostas.

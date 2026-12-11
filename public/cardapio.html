@@ -104,13 +104,14 @@
     <div class="auth-tabs" role="tablist"><button id="tabLogin" class="auth-tab active" type="button">Entrar</button><button id="tabSignup" class="auth-tab" type="button">Criar conta</button></div>
     <div class="auth-field" id="signupNameWrap" hidden><label for="auName">Seu nome</label><input id="auName" placeholder="Ex.: Nicolas Ygor" autocomplete="name"></div>
     <div class="auth-field"><label for="auEmail">E-mail</label><input id="auEmail" type="email" placeholder="voce@email.com" autocomplete="email"></div>
-    <div class="auth-field"><label for="auPass">Senha</label><input id="auPass" type="password" placeholder="Mínimo 6 caracteres" autocomplete="current-password"></div>
+    <div class="auth-field"><label for="auPass">Senha</label><input id="auPass" type="password" placeholder="Mínimo 8 caracteres" autocomplete="current-password"></div>
     <button id="authForgot" class="auth-forgot" type="button">Esqueci minha senha</button>
     <div class="auth-field" id="signupPhoneWrap" hidden><label for="auPhone">WhatsApp (opcional)</label><input id="auPhone" inputmode="tel" placeholder="(41) 99747-8674" autocomplete="tel"></div>
     <p id="authMsg" class="muted auth-msg"></p>
     <button id="authSubmit" class="auth-submit">Entrar</button>
     <button id="authSkip" class="ghost auth-skip" type="button" hidden>Ver cardápio sem entrar →</button>
     <button id="authCancel" class="ghost auth-cancel">Voltar</button>
+    <p class="muted" style="text-align:center;font-size:13px">Ao criar a conta, você concorda com a <a href="/privacidade.html" target="_blank" rel="noopener">política de privacidade</a>.</p>
   </div>
 </div>
 
@@ -120,8 +121,17 @@
     <h2>Meus pedidos</h2>
     <div id="historyList"></div>
     <button id="historyClose" class="ghost">Fechar</button>
+    <hr>
+    <h3>Apagar minha conta</h3>
+    <p class="muted">Apaga sua conta e seus favoritos e remove seu nome, WhatsApp e endereço dos pedidos antigos. Não dá para desfazer. Veja a <a href="/privacidade.html" target="_blank" rel="noopener">política de privacidade</a>.</p>
+    <label for="delPass">Confirme com sua senha</label>
+    <input id="delPass" type="password" placeholder="Sua senha" autocomplete="current-password">
+    <p id="delMsg" class="muted"></p>
+    <button id="deleteAccount" class="ghost" type="button">Apagar minha conta</button>
   </div>
 </div>
+
+<p class="muted" style="text-align:center;padding:12px 16px 110px;font-size:13px"><a href="/privacidade.html">Privacidade</a></p>
 
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
@@ -196,9 +206,13 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
  await restoreCustomer(); renderAuth();
  if(isAppDelivery){await loadServerFavs(); await loadRatings();}
  renderCats(); renderList(); maybeShowWelcome();}
-function renderCats(){const cats=isAppDelivery?['Todos','Favoritos',...new Set(dishes.map(x=>x.category||'Pratos'))]:catsOf();
- $('#cats').innerHTML=cats.map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${c==='Favoritos'?'♥ Favoritos':esc(c)}</button>`).join('');}
-function setCat(c){activeCat=c; renderCats(); renderList(); document.getElementById('listView').scrollIntoView();}
+// Categoria vai por ÍNDICE, nunca como texto dentro do onclick: o nome
+// da categoria é texto do dono do restaurante e, escapado ou não, uma
+// aspa nele quebraria o atributo e viraria script na tela do cliente.
+let catsList=[];
+function renderCats(){catsList=isAppDelivery?['Todos','Favoritos',...new Set(dishes.map(x=>x.category||'Pratos'))]:catsOf();
+ $('#cats').innerHTML=catsList.map((c,i)=>`<button class="chip${c===activeCat?' active':''}" onclick="setCatIdx(${i})">${c==='Favoritos'?'♥ Favoritos':esc(c)}</button>`).join('');}
+function setCatIdx(i){activeCat=catsList[i]||'Todos'; renderCats(); renderList(); document.getElementById('listView').scrollIntoView();}
 function thumb(x){return x.photo_url?`<img src="${esc(x.photo_url)}" alt="">`:(x.video_url?`<video src="${esc(x.video_url)}" muted playsinline preload="metadata"></video>`:`<div class="thumb-empty">🍽️</div>`);}
 function renderList(){renderOffers(); const el=$('#list'); const list=visible();
  if(!dishes.length){el.innerHTML='<p style="padding:40px 20px">Cardápio vazio.</p>'; return;}
@@ -334,5 +348,16 @@ $('#authSubmit').onclick=submitAuth;
 $('#logoutBtn').onclick=logout;
 $('#historyBtn').onclick=openHistory;
 $('#historyClose').onclick=()=>{$('#historyModal').hidden=true;};
+$('#deleteAccount').onclick=async()=>{
+ const pass=$('#delPass').value;
+ if(!pass){$('#delMsg').textContent='Informe sua senha para confirmar.'; return;}
+ if(!confirm('Apagar sua conta de vez? Seus favoritos somem e seu nome, WhatsApp e endereço são removidos dos pedidos antigos.')) return;
+ try{
+  await api('/api/customers/me',{method:'DELETE',token:customerToken,body:{password:pass}});
+  $('#delPass').value=''; $('#historyModal').hidden=true;
+  favs=new Set(); saveFavs(); logout();
+  alert('Conta apagada. Obrigado por ter usado o MenuFlixx.');
+ }catch(e){$('#delMsg').textContent=e.message;}
+};
 load();
 </script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

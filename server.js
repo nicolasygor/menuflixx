@@ -182,7 +182,73 @@ for (const o of db.prepare("SELECT id FROM orders WHERE track_token IS NULL OR t
 }
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.disable('x-powered-by');
+// Atrás do proxy do Railway, req.ip precisa vir do X-Forwarded-For para o
+// rate limit ser por cliente de verdade (senão todo mundo cai no mesmo
+// balde do proxy). Fora do Railway (teste local, acesso direto) NÃO
+// confia no X-Forwarded-For, senão o atacante troca o IP a cada tentativa
+// e fura o limite.
+if (process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_PROJECT_ID) {
+  app.set('trust proxy', 1);
+}
+// Cabeçalhos de segurança em TODA resposta (API e páginas).
+// Referrer-Policy same-origin: o link de acompanhamento carrega o token
+// do pedido na URL — ele não pode vazar no Referer para sites externos
+// (foto/vídeo de outro domínio, wa.me etc.).
+// CSP: as páginas usam script/estilo inline e onclick, então
+// 'unsafe-inline' é necessário hoje; mesmo assim a política bloqueia
+// script/objeto/base de origem externa e enquadramento por outro site.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' https:; connect-src 'self'; font-src 'self' https: data:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'");
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+app.use(express.json({ limit: '256kb' }));
+
+// ---------- limite de tentativas (rate limit) ----------
+// Em memória, por chave (IP + alvo). Conta FALHAS de login/PIN: 10 em
+// 15 minutos e o alvo bloqueia até a janela passar — força bruta de
+// senha/PIN fica inviável, e o uso normal (errar 1-2 vezes) não sofre.
+// Cadastro e pedido público contam tentativas (anti-spam), com teto
+// mais alto. Sucesso limpa as falhas daquele alvo.
+// Limitação conhecida: memória do processo — reiniciar o servidor zera
+// os contadores, e com várias instâncias cada uma conta separado.
+const rateBuckets = new Map();
+function rateKey(req, bucket, target) { return bucket + '|' + (req.ip || 'sem-ip') + '|' + String(target || ''); }
+function rateBlocked(req, bucket, target, max, windowMs) {
+  const now = Date.now();
+  const entry = rateBuckets.get(rateKey(req, bucket, target));
+  if (!entry) return 0;
+  const hits = entry.filter((t) => now - t < windowMs);
+  if (hits.length !== entry.length) rateBuckets.set(rateKey(req, bucket, target), hits);
+  if (hits.length < max) return 0;
+  return Math.ceil((windowMs - (now - hits[0])) / 1000); // segundos p/ liberar
+}
+function rateHit(req, bucket, target) {
+  const k = rateKey(req, bucket, target);
+  const hits = rateBuckets.get(k) || [];
+  hits.push(Date.now());
+  rateBuckets.set(k, hits);
+  if (rateBuckets.size > 10000) { // não deixa o mapa crescer sem fim
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    for (const [key, arr] of rateBuckets) if (!arr.some((t) => t > cutoff)) rateBuckets.delete(key);
+  }
+}
+function rateClear(req, bucket, target) { rateBuckets.delete(rateKey(req, bucket, target)); }
+// Devolve true (e já responde 429) se estiver bloqueado.
+function rateGuard(req, res, bucket, target, max = 10, windowMs = 15 * 60 * 1000) {
+  const wait = rateBlocked(req, bucket, target, max, windowMs);
+  if (!wait) return false;
+  res.setHeader('Retry-After', String(wait));
+  res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos e tente de novo.' });
+  return true;
+}
 
 // ---------- manifests PWA por restaurante ----------
 // Cada restaurante tem o seu próprio app, separado:
@@ -249,8 +315,15 @@ function slugify(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'restaurante';
 }
+// Token assinado (HMAC) COM expiração: dono 7 dias, equipe e cliente
+// 30 dias. Token sem exp (emitido por versão antiga) é recusado — todo
+// mundo faz login de novo uma vez após o deploy, de propósito: token
+// vazado não pode valer para sempre.
+const TOKEN_TTL = { owner: 7 * 24 * 3600, staff: 30 * 24 * 3600, customer: 30 * 24 * 3600 };
 function signToken(payload) {
-  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const full = { ...payload, iat: now, exp: now + (TOKEN_TTL[payload.kind] || 3600) };
+  const data = Buffer.from(JSON.stringify(full)).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
   return data + '.' + sig;
 }
@@ -259,18 +332,67 @@ function verifyToken(token) {
     const [data, sig] = String(token || '').split('.');
     if (!data || !sig) return null;
     const expect = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
-    return JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+    const payload = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return payload;
   } catch { return null; }
+}
+// Hash descartável para comparar senha mesmo quando a conta não existe:
+// sem isso, "e-mail não existe" responde na hora e "senha errada" demora
+// o tempo do bcrypt — dá para enumerar e-mails pelo relógio.
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+function passwordOk(password, hash) {
+  return bcrypt.compareSync(String(password || ''), hash || DUMMY_HASH) && !!hash;
+}
+// PIN da equipe: mínimo 6 dígitos, sem sequência óbvia (123456, 654321),
+// sem dígito repetido (111111) e sem padrão repetido (121212, 123123).
+// PIN de 4 dígitos (ex.: 1234) tem só 10 mil combinações — com o rate
+// limit até segura, mas 6 dígitos fortes é o mínimo aceitável.
+// NÃO troca o PIN atual de ninguém: só vale ao criar/editar restaurante.
+function strongPin(pin) {
+  const p = String(pin || '');
+  if (!/^\d{6,12}$/.test(p)) return false;
+  if (/^(\d)\1+$/.test(p)) return false;
+  let asc = true, desc = true;
+  for (let i = 1; i < p.length; i++) {
+    if (Number(p[i]) !== (Number(p[i - 1]) + 1) % 10) asc = false;
+    if (Number(p[i]) !== (Number(p[i - 1]) + 9) % 10) desc = false;
+  }
+  if (asc || desc) return false;
+  for (let len = 1; len <= p.length / 2; len++) {
+    if (p.length % len === 0 && p.slice(0, len).repeat(p.length / len) === p) return false;
+  }
+  return true;
+}
+const PIN_ERROR = 'PIN da equipe fraco: use de 6 a 12 dígitos, sem sequência óbvia (123456) nem repetição (111111, 121212).';
+// URL de foto/vídeo/logo: só http(s) ou caminho do próprio site.
+// javascript:/data:text/html em src é vetor de XSS — recusado.
+function safeUrl(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  if (s.startsWith('/') && !s.startsWith('//')) return s.slice(0, 500);
+  try { const u = new URL(s); if (u.protocol === 'http:' || u.protocol === 'https:') return s.slice(0, 500); } catch {}
+  return null;
+}
+function safeColor(v, fallback) {
+  const s = String(v || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : fallback;
 }
 function authOwner(req, res, next) {
   const p = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
   if (!p || p.kind !== 'owner' || !p.user_id) return res.status(401).json({ error: 'Login necessário.' });
-  req.user = p; next();
+  // Papel vem do BANCO, não do token: conta apagada/rebaixada perde o
+  // acesso na hora, mesmo com token ainda válido.
+  const u = db.prepare('SELECT id, role FROM users WHERE id=?').get(p.user_id);
+  if (!u) return res.status(401).json({ error: 'Login necessário.' });
+  req.user = { ...p, role: u.role }; next();
 }
 function authStaffOrOwner(req, res, next) {
   const p = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
-  if (!p || !p.restaurant_id) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
+  if (!p || p.kind !== 'staff' || !p.restaurant_id) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
+  const r = db.prepare('SELECT id FROM restaurants WHERE id=?').get(p.restaurant_id);
+  if (!r) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
   req.staff = p; next();
 }
 // Cliente (quem pede no cardápio): token kind 'customer', assinado com
@@ -399,22 +521,38 @@ function orderWithDetails(o) {
 }
 
 // ---------- auth: dono do restaurante ----------
+// Cadastro com limite de tentativas e resposta genérica para e-mail
+// duplicado (não confirma para um estranho que aquele e-mail tem conta).
+// Papel admin: só o PRIMEIRO usuário da base, se o e-mail bater com
+// ADMIN_EMAIL — cadastrar o e-mail do admin depois não vira admin.
 app.post('/api/auth/signup', (req, res) => {
-  const { email, password } = req.body || {};
-  if (!email || !String(password || '').length >= 8) return res.status(400).json({ error: 'Informe e-mail e senha com no mínimo 8 caracteres.' });
-  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'E-mail inválido.' });
-  const exists = db.prepare('SELECT id FROM users WHERE email=?').get(email.toLowerCase());
-  if (exists) return res.status(409).json({ error: 'Este e-mail já tem conta. Faça login.' });
-  const role = (process.env.ADMIN_EMAIL && email.toLowerCase() === process.env.ADMIN_EMAIL.toLowerCase()) ? 'admin' : 'owner';
-  const hash = bcrypt.hashSync(password, 10);
-  const info = db.prepare('INSERT INTO users (email, password_hash, role) VALUES (?,?,?)').run(email.toLowerCase(), hash, role);
+  const email = String((req.body || {}).email || '').trim().toLowerCase();
+  const password = String((req.body || {}).password || '');
+  if (rateGuard(req, res, 'owner-signup', '', 10)) return;
+  rateHit(req, 'owner-signup', '');
+  if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 254) return res.status(400).json({ error: 'E-mail inválido.' });
+  if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'A senha precisa ter de 8 a 128 caracteres.' });
+  const hash = bcrypt.hashSync(password, 10); // hash antes da checagem: tempo parecido nos dois caminhos
+  const isFirstUser = !db.prepare('SELECT id FROM users LIMIT 1').get();
+  const role = (isFirstUser && process.env.ADMIN_EMAIL && email === process.env.ADMIN_EMAIL.toLowerCase()) ? 'admin' : 'owner';
+  let info;
+  try {
+    info = db.prepare('INSERT INTO users (email, password_hash, role) VALUES (?,?,?)').run(email, hash, role);
+  } catch {
+    return res.status(400).json({ error: 'Não foi possível criar a conta com este e-mail. Se você já tem conta, faça login.' });
+  }
   const token = signToken({ kind: 'owner', user_id: Number(info.lastInsertRowid), role });
-  res.json({ token, user: { id: Number(info.lastInsertRowid), email: email.toLowerCase(), role } });
+  res.json({ token, user: { id: Number(info.lastInsertRowid), email, role } });
 });
 app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body || {};
-  const u = db.prepare('SELECT * FROM users WHERE email=?').get(String(email || '').toLowerCase());
-  if (!u || !bcrypt.compareSync(String(password || ''), u.password_hash)) return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+  const email = String((req.body || {}).email || '').trim().toLowerCase();
+  if (rateGuard(req, res, 'owner-login', email, 10) || rateGuard(req, res, 'owner-login-ip', '', 30)) return;
+  const u = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+  if (!passwordOk((req.body || {}).password, u && u.password_hash)) {
+    rateHit(req, 'owner-login', email); rateHit(req, 'owner-login-ip', '');
+    return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+  }
+  rateClear(req, 'owner-login', email);
   const token = signToken({ kind: 'owner', user_id: u.id, role: u.role });
   res.json({ token, user: { id: u.id, email: u.email, role: u.role } });
 });
@@ -424,25 +562,39 @@ app.get('/api/auth/me', authOwner, (req, res) => {
 });
 
 // ---------- conta do cliente (cardápio) ----------
-// Cadastro/login com e-mail e senha (mín. 6 caracteres), e-mail único
+// Cadastro/login com e-mail e senha (mín. 8 caracteres), e-mail único
 // (minúsculo). Token kind 'customer' — o mesmo formato assinado do dono,
 // mas sem acesso a nada de dono/equipe. Sem verificação por e-mail.
+// Duplicado responde genérico (não enumera e-mails) e login tem limite
+// de tentativas por IP+e-mail.
 app.post('/api/customers/signup', (req, res) => {
   const { name, email, password, phone } = req.body || {};
+  if (rateGuard(req, res, 'customer-signup', '', 10)) return;
+  rateHit(req, 'customer-signup', '');
   if (!String(name || '').trim()) return res.status(400).json({ error: 'Informe seu nome.' });
-  if (!/^\S+@\S+\.\S+$/.test(String(email || ''))) return res.status(400).json({ error: 'E-mail inválido.' });
-  if (String(password || '').length < 6) return res.status(400).json({ error: 'A senha precisa ter no mínimo 6 caracteres.' });
-  const em = String(email).toLowerCase();
-  if (db.prepare('SELECT id FROM customers WHERE email=?').get(em)) return res.status(409).json({ error: 'Este e-mail já tem conta. Faça login.' });
-  const info = db.prepare('INSERT INTO customers (name, email, password_hash, phone) VALUES (?,?,?,?)')
-    .run(String(name).trim().slice(0, 120), em, bcrypt.hashSync(String(password), 10), String(phone || '').trim().slice(0, 30));
+  const em = String(email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(em) || em.length > 254) return res.status(400).json({ error: 'E-mail inválido.' });
+  if (String(password || '').length < 8 || String(password || '').length > 128) return res.status(400).json({ error: 'A senha precisa ter de 8 a 128 caracteres.' });
+  const hash = bcrypt.hashSync(String(password), 10);
+  let info;
+  try {
+    info = db.prepare('INSERT INTO customers (name, email, password_hash, phone) VALUES (?,?,?,?)')
+      .run(String(name).trim().slice(0, 120), em, hash, String(phone || '').trim().slice(0, 30));
+  } catch {
+    return res.status(400).json({ error: 'Não foi possível criar a conta com este e-mail. Se você já tem conta, faça login.' });
+  }
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(info.lastInsertRowid));
   res.json({ token: signToken({ kind: 'customer', customer_id: c.id }), customer: customerPublic(c) });
 });
 app.post('/api/customers/login', (req, res) => {
-  const { email, password } = req.body || {};
-  const c = db.prepare('SELECT * FROM customers WHERE email=?').get(String(email || '').toLowerCase());
-  if (!c || !bcrypt.compareSync(String(password || ''), c.password_hash)) return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+  const email = String((req.body || {}).email || '').trim().toLowerCase();
+  if (rateGuard(req, res, 'customer-login', email, 10) || rateGuard(req, res, 'customer-login-ip', '', 30)) return;
+  const c = db.prepare('SELECT * FROM customers WHERE email=?').get(email);
+  if (!passwordOk((req.body || {}).password, c && c.password_hash)) {
+    rateHit(req, 'customer-login', email); rateHit(req, 'customer-login-ip', '');
+    return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+  }
+  rateClear(req, 'customer-login', email);
   res.json({ token: signToken({ kind: 'customer', customer_id: c.id }), customer: customerPublic(c) });
 });
 app.get('/api/customers/me', authCustomer, (req, res) => {
@@ -461,6 +613,39 @@ app.put('/api/customers/me', authCustomer, (req, res) => {
     req.customer.customer_id);
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(req.customer.customer_id);
   res.json({ customer: customerPublic(c) });
+});
+// Apagar a própria conta (LGPD): exige a senha de novo (com limite de
+// tentativas). Apaga conta e favoritos; os pedidos antigos são
+// ANONIMIZADOS (nome/WhatsApp/endereço removidos, vínculo com a conta
+// cortado, token de acompanhamento trocado para o link antigo morrer,
+// comentário de avaliação limpo) — assim o relatório de vendas do dono
+// continua certo, sem guardar dado pessoal de quem saiu.
+// Pedido feito SEM login não tem vínculo com a conta e não é alcançado
+// aqui: para esse, o cliente pede ao restaurante (ver /privacidade.html).
+app.delete('/api/customers/me', authCustomer, (req, res) => {
+  const id = req.customer.customer_id;
+  if (rateGuard(req, res, 'customer-delete', String(id), 10)) return;
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
+  if (!passwordOk((req.body || {}).password, c && c.password_hash)) {
+    rateHit(req, 'customer-delete', String(id));
+    return res.status(401).json({ error: 'Senha incorreta. A conta não foi apagada.' });
+  }
+  db.exec('BEGIN');
+  try {
+    const orders = db.prepare('SELECT id FROM orders WHERE customer_id=?').all(id);
+    for (const o of orders) {
+      db.prepare("UPDATE orders SET customer_id=NULL, customer_name='Cliente removido', customer_phone='', customer_address='', track_token=? WHERE id=?")
+        .run(crypto.randomBytes(16).toString('hex'), o.id);
+      db.prepare("UPDATE order_ratings SET comment='' WHERE order_id=?").run(o.id);
+    }
+    db.prepare('DELETE FROM customer_favorites WHERE customer_id=?').run(id);
+    db.prepare('DELETE FROM customers WHERE id=?').run(id);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    return res.status(500).json({ error: 'Não foi possível apagar a conta agora. Tente de novo.' });
+  }
+  res.json({ ok: true });
 });
 // Favoritos do cliente neste restaurante (só os dele).
 app.get('/api/customers/favorites', authCustomer, (req, res) => {
@@ -490,7 +675,7 @@ app.post('/api/customers/favorites/sync', authCustomer, (req, res) => {
   const { slug, dish_ids } = req.body || {};
   const r = publicRestaurant(String(slug || ''));
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
-  const ids = (Array.isArray(dish_ids) ? dish_ids : []).map(Number).filter(Boolean);
+  const ids = [...new Set((Array.isArray(dish_ids) ? dish_ids : []).map(Number).filter(Boolean))].slice(0, 200);
   const valid = db.prepare(`SELECT id FROM dishes WHERE restaurant_id=? AND id IN (${ids.map(() => '?').join(',') || 'NULL'})`).all(r.id, ...ids);
   for (const d of valid) db.prepare('INSERT OR IGNORE INTO customer_favorites (customer_id, restaurant_id, dish_id) VALUES (?,?,?)').run(req.customer.customer_id, r.id, d.id);
   const rows = db.prepare('SELECT dish_id FROM customer_favorites WHERE customer_id=? AND restaurant_id=?').all(req.customer.customer_id, r.id);
@@ -509,12 +694,15 @@ app.get('/api/customers/orders', authCustomer, (req, res) => {
 // ---------- restaurantes (dono) ----------
 app.post('/api/restaurants', authOwner, (req, res) => {
   const { name, slug, staff_pin, color_primary, color_accent, logo_url, mode } = req.body || {};
-  if (!name || !/^\d{4,}$/.test(String(staff_pin || ''))) return res.status(400).json({ error: 'Informe o nome do restaurante e um PIN da equipe com no mínimo 4 dígitos.' });
+  if (!String(name || '').trim()) return res.status(400).json({ error: 'Informe o nome do restaurante.' });
+  if (!strongPin(staff_pin)) return res.status(400).json({ error: PIN_ERROR });
+  const logo = safeUrl(logo_url);
+  if (logo === null) return res.status(400).json({ error: 'URL da logo inválida: use http(s) ou um caminho do site.' });
   const s = slugify(slug || name);
   const m = mode === 'delivery' ? 'delivery' : 'mesa';
   if (db.prepare('SELECT id FROM restaurants WHERE slug=?').get(s)) return res.status(409).json({ error: 'Este endereço (slug) já está em uso. Escolha outro.' });
   const info = db.prepare('INSERT INTO restaurants (owner_user_id, slug, name, logo_url, color_primary, color_accent, staff_pin_hash, mode) VALUES (?,?,?,?,?,?,?,?)')
-    .run(req.user.user_id, s, name, logo_url || '', color_primary || '#1f6f5c', color_accent || '#c4a35a', bcrypt.hashSync(String(staff_pin), 10), m);
+    .run(req.user.user_id, s, String(name).trim().slice(0, 120), logo, safeColor(color_primary, '#1f6f5c'), safeColor(color_accent, '#c4a35a'), bcrypt.hashSync(String(staff_pin), 10), m);
   const id = Number(info.lastInsertRowid);
   // Delivery não tem mesas; restaurante com mesas cria Mesas 01–05.
   if (m === 'mesa') for (let i = 1; i <= 5; i++) db.prepare('INSERT INTO tables_tbl (restaurant_id, label) VALUES (?,?)').run(id, 'Mesa ' + String(i).padStart(2, '0'));
@@ -528,10 +716,15 @@ app.put('/api/restaurants/:id', authOwner, (req, res) => {
   const id = Number(req.params.id);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Este restaurante não é seu.' });
   const { name, color_primary, color_accent, logo_url, staff_pin, mode } = req.body || {};
-  if (name) db.prepare('UPDATE restaurants SET name=? WHERE id=?').run(name, id);
-  if (color_primary) db.prepare('UPDATE restaurants SET color_primary=? WHERE id=?').run(color_primary, id);
-  if (color_accent) db.prepare('UPDATE restaurants SET color_accent=? WHERE id=?').run(color_accent, id);
-  if (logo_url !== undefined) db.prepare('UPDATE restaurants SET logo_url=? WHERE id=?').run(logo_url, id);
+  // Valida TUDO antes de gravar qualquer campo (PIN fraco não pode
+  // acompanhar uma edição que "passou" nos outros campos).
+  if (staff_pin && !strongPin(staff_pin)) return res.status(400).json({ error: PIN_ERROR });
+  const logo = logo_url !== undefined ? safeUrl(logo_url) : undefined;
+  if (logo === null) return res.status(400).json({ error: 'URL da logo inválida: use http(s) ou um caminho do site.' });
+  if (name) db.prepare('UPDATE restaurants SET name=? WHERE id=?').run(String(name).trim().slice(0, 120), id);
+  if (color_primary) db.prepare('UPDATE restaurants SET color_primary=? WHERE id=?').run(safeColor(color_primary, '#1f6f5c'), id);
+  if (color_accent) db.prepare('UPDATE restaurants SET color_accent=? WHERE id=?').run(safeColor(color_accent, '#c4a35a'), id);
+  if (logo !== undefined) db.prepare('UPDATE restaurants SET logo_url=? WHERE id=?').run(logo, id);
   if (mode === 'mesa' || mode === 'delivery') db.prepare('UPDATE restaurants SET mode=? WHERE id=?').run(mode, id);
   if (staff_pin) db.prepare('UPDATE restaurants SET staff_pin_hash=? WHERE id=?').run(bcrypt.hashSync(String(staff_pin), 10), id);
   res.json({ ok: true });
@@ -547,9 +740,13 @@ app.post('/api/restaurants/:id/dishes', authOwner, (req, res) => {
   const id = Number(req.params.id);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso.' });
   const d = req.body || {};
-  if (!d.name || d.price_cents === undefined) return res.status(400).json({ error: 'Informe nome e preço do prato.' });
+  if (!String(d.name || '').trim() || d.price_cents === undefined) return res.status(400).json({ error: 'Informe nome e preço do prato.' });
+  const photo = safeUrl(d.photo_url), video = safeUrl(d.video_url);
+  if (photo === null || video === null) return res.status(400).json({ error: 'URL de foto/vídeo inválida: use http(s) ou um caminho do site.' });
+  const price = Math.round(Number(d.price_cents));
+  if (!Number.isFinite(price) || price < 0 || price > 100000000) return res.status(400).json({ error: 'Preço inválido.' });
   const info = db.prepare('INSERT INTO dishes (restaurant_id, name, description, price_cents, promo_price_cents, photo_url, video_url, category, sort_order) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(id, d.name, d.description || '', Math.round(Number(d.price_cents)), Math.max(0, Math.round(Number(d.promo_price_cents || 0))), d.photo_url || '', d.video_url || '', d.category || 'Pratos', Number(d.sort_order || 0));
+    .run(id, String(d.name).trim().slice(0, 160), String(d.description || '').slice(0, 600), price, Math.max(0, Math.round(Number(d.promo_price_cents || 0)) || 0), photo, video, String(d.category || 'Pratos').trim().slice(0, 60) || 'Pratos', Number(d.sort_order || 0) || 0);
   res.json({ dish: dishRow(db.prepare('SELECT * FROM dishes WHERE id=?').get(Number(info.lastInsertRowid))) });
 });
 app.put('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
@@ -558,8 +755,13 @@ app.put('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
   const d = req.body || {};
   const cur = db.prepare('SELECT * FROM dishes WHERE id=? AND restaurant_id=?').get(dishId, id);
   if (!cur) return res.status(404).json({ error: 'Prato não encontrado neste restaurante.' });
+  const photo = d.photo_url !== undefined ? safeUrl(d.photo_url) : cur.photo_url;
+  const video = d.video_url !== undefined ? safeUrl(d.video_url) : cur.video_url;
+  if (photo === null || video === null) return res.status(400).json({ error: 'URL de foto/vídeo inválida: use http(s) ou um caminho do site.' });
+  const price = d.price_cents !== undefined ? Math.round(Number(d.price_cents)) : cur.price_cents;
+  if (!Number.isFinite(price) || price < 0 || price > 100000000) return res.status(400).json({ error: 'Preço inválido.' });
   db.prepare('UPDATE dishes SET name=?, description=?, price_cents=?, promo_price_cents=?, photo_url=?, video_url=?, category=?, active=? WHERE id=?')
-    .run(d.name ?? cur.name, d.description ?? cur.description, d.price_cents !== undefined ? Math.round(Number(d.price_cents)) : cur.price_cents, d.promo_price_cents !== undefined ? Math.max(0, Math.round(Number(d.promo_price_cents || 0))) : cur.promo_price_cents, d.photo_url ?? cur.photo_url, d.video_url ?? cur.video_url, d.category ?? cur.category, d.active !== undefined ? (d.active ? 1 : 0) : cur.active, dishId);
+    .run(String(d.name ?? cur.name).trim().slice(0, 160) || cur.name, String(d.description ?? cur.description).slice(0, 600), price, d.promo_price_cents !== undefined ? Math.max(0, Math.round(Number(d.promo_price_cents || 0)) || 0) : cur.promo_price_cents, photo, video, String(d.category ?? cur.category).trim().slice(0, 60) || 'Pratos', d.active !== undefined ? (d.active ? 1 : 0) : cur.active, dishId);
   res.json({ ok: true });
 });
 app.delete('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
@@ -575,17 +777,24 @@ app.get('/api/restaurants/:id/tables', authOwner, (req, res) => {
 });
 
 // ---------- equipe (PIN) ----------
+// PIN é o alvo clássico de força bruta: 10 erros em 15 min por
+// IP+restaurante bloqueia (nem o PIN certo entra durante o bloqueio).
+function staffLogin(req, res, r, target) {
+  if (rateGuard(req, res, 'staff-pin', target, 10) || rateGuard(req, res, 'staff-pin-ip', '', 30)) return;
+  if (!passwordOk((req.body || {}).pin, r && r.staff_pin_hash)) {
+    rateHit(req, 'staff-pin', target); rateHit(req, 'staff-pin-ip', '');
+    return res.status(401).json({ error: 'PIN incorreto.' });
+  }
+  rateClear(req, 'staff-pin', target);
+  res.json({ token: signToken({ kind: 'staff', restaurant_id: r.id }), restaurant: { id: r.id, slug: r.slug, name: r.name } });
+}
 app.post('/api/restaurants/:id/staff-login', (req, res) => {
   const id = Number(req.params.id);
-  const r = db.prepare('SELECT * FROM restaurants WHERE id=?').get(id);
-  if (!r || !bcrypt.compareSync(String((req.body || {}).pin || ''), r.staff_pin_hash)) return res.status(401).json({ error: 'PIN incorreto.' });
-  res.json({ token: signToken({ kind: 'staff', restaurant_id: id }), restaurant: { id: r.id, slug: r.slug, name: r.name } });
+  staffLogin(req, res, db.prepare('SELECT * FROM restaurants WHERE id=?').get(id), 'id:' + id);
 });
 // Login da equipe pelo slug (o que o painel usa: /api/public/r/:slug/staff-login)
 app.post('/api/public/r/:slug/staff-login', (req, res) => {
-  const r = db.prepare('SELECT * FROM restaurants WHERE slug=?').get(req.params.slug);
-  if (!r || !bcrypt.compareSync(String((req.body || {}).pin || ''), r.staff_pin_hash)) return res.status(401).json({ error: 'PIN incorreto.' });
-  res.json({ token: signToken({ kind: 'staff', restaurant_id: r.id }), restaurant: { id: r.id, slug: r.slug, name: r.name } });
+  staffLogin(req, res, db.prepare('SELECT * FROM restaurants WHERE slug=?').get(req.params.slug), 'slug:' + req.params.slug);
 });
 
 // ---------- pedidos: dono ou equipe, sempre do MESMO restaurante ----------
@@ -860,9 +1069,16 @@ app.post('/api/staff/push/subscribe', authStaffOrOwner, (req, res) => {
   if (!pushEnabled) return res.status(503).json({ error: 'Notificações push não configuradas no servidor.' });
   const sub = (req.body || {}).subscription || {};
   if (!sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return res.status(400).json({ error: 'Inscrição push inválida.' });
+  // Endpoint de push é sempre https do navegador; chaves têm tamanho
+  // conhecido — teto evita gravar lixo gigante no banco.
+  let endpointOk = false;
+  try { endpointOk = new URL(String(sub.endpoint)).protocol === 'https:'; } catch {}
+  if (!endpointOk || String(sub.endpoint).length > 500 || String(sub.keys.p256dh).length > 200 || String(sub.keys.auth).length > 200) {
+    return res.status(400).json({ error: 'Inscrição push inválida.' });
+  }
   db.prepare(`INSERT INTO push_subscriptions (restaurant_id, endpoint, p256dh, auth) VALUES (?,?,?,?)
     ON CONFLICT(endpoint) DO UPDATE SET restaurant_id=excluded.restaurant_id, p256dh=excluded.p256dh, auth=excluded.auth, created_at=datetime('now')`)
-    .run(Number(req.staff.restaurant_id), String(sub.endpoint).slice(0, 500), String(sub.keys.p256dh), String(sub.keys.auth));
+    .run(Number(req.staff.restaurant_id), String(sub.endpoint), String(sub.keys.p256dh), String(sub.keys.auth));
   res.json({ ok: true });
 });
 app.post('/api/staff/push/unsubscribe', authStaffOrOwner, (req, res) => {
@@ -914,6 +1130,8 @@ app.get('/api/public/r/:slug/dish-ratings', (req, res) => {
 app.post('/api/public/r/:slug/visit', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  if (rateGuard(req, res, 'visit', req.params.slug, 120, 10 * 60 * 1000)) return;
+  rateHit(req, 'visit', req.params.slug);
   const u = normUtm(req.body || {});
   db.prepare('INSERT INTO menu_visits (restaurant_id, source, medium, campaign) VALUES (?,?,?,?)').run(r.id, u.source, u.medium, u.campaign);
   res.json({ ok: true });
@@ -921,6 +1139,11 @@ app.post('/api/public/r/:slug/visit', (req, res) => {
 app.post('/api/public/r/:slug/orders', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  // Anti-spam de pedido falso (cada pedido dispara push na equipe):
+  // 30 pedidos em 10 min por IP neste restaurante já é muito acima do
+  // uso real de uma pessoa/mesa.
+  if (rateGuard(req, res, 'public-order', req.params.slug, 30, 10 * 60 * 1000)) return;
+  rateHit(req, 'public-order', req.params.slug);
   // Pedido SEM login continua funcionando. Com login (token de cliente
   // no Authorization), o pedido fica vinculado à conta — é o que alimenta
   // o histórico do cliente. Token inválido é ignorado (vira pedido de
@@ -931,25 +1154,30 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
     const c = db.prepare('SELECT id FROM customers WHERE id=?').get(cp.customer_id);
     if (c) customerId = c.id;
   }
-  const { table_label, items, type, delivery } = req.body || {};
-  if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'Pedido vazio.' });
+  const { table_label, items, delivery } = req.body || {};
+  if (!Array.isArray(items) || !items.length || items.length > 50) return res.status(400).json({ error: 'Pedido vazio ou grande demais.' });
   const isDelivery = r.mode === 'delivery';
+  // O tipo do pedido vem do MODO do restaurante, nunca do cliente:
+  // mesa não vira delivery (nem call_waiter/bill) por injeção no body.
+  const orderType = isDelivery ? 'delivery' : 'order';
+  const tableLabel = isDelivery ? 'Delivery' : (String(table_label || 'Mesa 01').trim().slice(0, 30) || 'Mesa 01');
   // Delivery: nome, WhatsApp, endereço e pagamento são obrigatórios.
   let cust = { name: '', phone: '', address: '', payment: '' };
   if (isDelivery) {
     const d = delivery || {};
     const pay = String(d.payment || '').toLowerCase();
     const payMap = { pix: 'Pix', cartao: 'Cartão na entrega', dinheiro: 'Dinheiro' };
-    if (!String(d.name || '').trim() || !String(d.phone || '').trim() || !String(d.address || '').trim() || !payMap[pay]) {
+    if (!String(d.name || '').trim() || String(d.phone || '').replace(/\D/g, '').length < 8 || !String(d.address || '').trim() || !payMap[pay]) {
       return res.status(400).json({ error: 'Informe nome, WhatsApp, endereço de entrega e forma de pagamento.' });
     }
-    cust = { name: String(d.name).trim(), phone: String(d.phone).trim(), address: String(d.address).trim(), payment: payMap[pay] };
+    cust = { name: String(d.name).trim().slice(0, 120), phone: String(d.phone).trim().slice(0, 30), address: String(d.address).trim().slice(0, 300), payment: payMap[pay] };
   }
   let total = 0; const norm = [];
   for (const it of items) {
     const d = db.prepare('SELECT * FROM dishes WHERE id=? AND restaurant_id=? AND active=1').get(Number(it.dish_id), r.id);
     if (!d) return res.status(400).json({ error: 'Prato inválido para este restaurante.' });
-    const qty = Math.max(1, Number(it.qty || 1));
+    const qty = Number(it.qty === undefined ? 1 : it.qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) return res.status(400).json({ error: 'Quantidade inválida.' });
     const unit = effectivePrice(d);
     total += unit * qty;
     norm.push({ dish_id: d.id, name: d.name, qty, price_cents: unit });
@@ -962,24 +1190,27 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
   // sempre, sem status de preparo nem histórico. Delivery nasce 'recebido'.
   const initialStatus = isDelivery ? 'recebido' : 'open';
   const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token, customer_name, customer_phone, customer_address, payment_method, utm_source, utm_medium, utm_campaign, customer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, initialStatus, trackToken, cust.name, cust.phone, cust.address, cust.payment, utm.source, utm.medium, utm.campaign, customerId);
+    .run(r.id, tableLabel, orderType, JSON.stringify(norm), total, initialStatus, trackToken, cust.name, cust.phone, cust.address, cust.payment, utm.source, utm.medium, utm.campaign, customerId);
   if (isDelivery) recordHistory(Number(info.lastInsertRowid), 'recebido');
   // Cliente logado: salva o WhatsApp/endereço do pedido no perfil, para
   // o próximo checkout já vir pré-preenchido.
   if (customerId && isDelivery) db.prepare('UPDATE customers SET phone=?, address=? WHERE id=?').run(cust.phone, cust.address, customerId);
   // Push para a equipe (em segundo plano, não bloqueia a resposta).
-  notifyNewOrder(r, { id: Number(info.lastInsertRowid), type: isDelivery ? 'delivery' : (type || 'order'), items: norm, total_cents: total, table_label: isDelivery ? 'Delivery' : (table_label || 'Mesa 01') });
+  notifyNewOrder(r, { id: Number(info.lastInsertRowid), type: orderType, items: norm, total_cents: total, table_label: tableLabel });
   res.json({ ok: true, order_id: Number(info.lastInsertRowid), total_cents: total, track_token: trackToken });
 });
 app.post('/api/public/r/:slug/call', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
   if (r.mode === 'delivery') return res.status(400).json({ error: 'Delivery não tem chamar garçom nem pedir a conta.' });
+  if (rateGuard(req, res, 'public-call', req.params.slug, 20, 10 * 60 * 1000)) return;
+  rateHit(req, 'public-call', req.params.slug);
   const { table_label, type } = req.body || {};
   if (!['call_waiter', 'bill'].includes(type)) return res.status(400).json({ error: 'Tipo inválido.' });
+  const label = String(table_label || 'Mesa 01').trim().slice(0, 30) || 'Mesa 01';
   const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token) VALUES (?,?,?,?,0,?,?)')
-    .run(r.id, table_label || 'Mesa 01', type, '[]', 'open', crypto.randomBytes(16).toString('hex'));
-  notifyNewOrder(r, { id: Number(info.lastInsertRowid), type, items: [], total_cents: 0, table_label: table_label || 'Mesa 01' });
+    .run(r.id, label, type, '[]', 'open', crypto.randomBytes(16).toString('hex'));
+  notifyNewOrder(r, { id: Number(info.lastInsertRowid), type, items: [], total_cents: 0, table_label: label });
   res.json({ ok: true, order_id: Number(info.lastInsertRowid) });
 });
 
@@ -989,6 +1220,11 @@ app.post('/api/public/r/:slug/call', (req, res) => {
 // pedido. Sem token (ou token errado) não devolve nada do cliente —
 // assim um pedido não expõe nome, telefone e endereço de outro cliente,
 // nem pedidos de outros restaurantes.
+function trackTokenOk(o, token) {
+  const t = String(token || '');
+  return !!o.track_token && t.length === o.track_token.length &&
+    crypto.timingSafeEqual(Buffer.from(t), Buffer.from(o.track_token));
+}
 app.get('/api/public/r/:slug/orders/:orderId', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
@@ -996,11 +1232,20 @@ app.get('/api/public/r/:slug/orders/:orderId', (req, res) => {
   if (!o) return res.status(404).json({ error: 'Pedido não encontrado.' });
   // Acompanhamento é SÓ delivery: pedido de mesa não tem tela de acompanhamento.
   if (o.type !== 'delivery') return res.status(404).json({ error: 'Pedido não encontrado.' });
-  const token = String(req.query.t || '');
-  if (!o.track_token || token !== o.track_token) return res.status(403).json({ error: 'Link de acompanhamento inválido.' });
+  if (!trackTokenOk(o, req.query.t)) return res.status(403).json({ error: 'Link de acompanhamento inválido.' });
+  // Minimização: a tela pública recebe só o que mostra — sem telefone,
+  // sem customer_id, sem UTM, sem o próprio token de volta.
+  const full = orderWithDetails(o);
+  const order = {
+    id: full.id, status: full.status, type: full.type, total_cents: full.total_cents,
+    created_at: full.created_at, customer_name: full.customer_name,
+    customer_address: full.customer_address, payment_method: full.payment_method,
+    delivery_confirmed: full.delivery_confirmed, rating: full.rating,
+    items: full.items, history: full.history,
+  };
   res.json({
     restaurant: { name: r.name, slug: r.slug, logo_url: r.logo_url, color_primary: r.color_primary, color_accent: r.color_accent, mode: r.mode },
-    order: orderWithDetails(o),
+    order,
   });
 });
 
@@ -1018,8 +1263,7 @@ function trackOrderForRating(req, res) {
   if (!r) { res.status(404).json({ error: 'Restaurante não encontrado.' }); return null; }
   const o = db.prepare('SELECT * FROM orders WHERE id=? AND restaurant_id=?').get(Number(req.params.orderId), r.id);
   if (!o || o.type !== 'delivery') { res.status(404).json({ error: 'Pedido não encontrado.' }); return null; }
-  const token = String(req.query.t || '');
-  if (!o.track_token || token !== o.track_token) { res.status(403).json({ error: 'Link de acompanhamento inválido.' }); return null; }
+  if (!trackTokenOk(o, req.query.t)) { res.status(403).json({ error: 'Link de acompanhamento inválido.' }); return null; }
   if (o.status !== 'entregue') { res.status(400).json({ error: 'Só dá para confirmar/avaliar depois que o pedido for entregue.' }); return null; }
   return o;
 }
