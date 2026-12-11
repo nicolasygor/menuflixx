@@ -318,6 +318,10 @@ body.delivery .auth-forgot{color:#f97316}
 .auth-submit{width:100%;padding:15px;font-size:16px;border-radius:14px;background:#c4a35a;color:#20180a;box-shadow:0 6px 18px rgba(196,163,90,.3)}
 .auth-submit:active{transform:scale(.98)}
 body.delivery .auth-submit{background:#f97316;color:#1a0e00;box-shadow:0 6px 18px rgba(249,115,22,.35)}
+/* Boas-vindas: "Ver cardápio sem entrar" — bem visível, só aparece
+   no modo boas-vindas (primeira visita, sem login). */
+.auth-skip{width:100%;border-radius:14px;padding:13px;margin-top:10px;border:1px solid #c4a35a;color:#e8c87a;font-weight:700}
+body.delivery .auth-skip{border-color:#f97316;color:#f97316}
 .auth-cancel{width:100%;border-radius:14px;padding:13px}
 .authbar .auth-btn{border-radius:99px}
 @media (min-width:900px){

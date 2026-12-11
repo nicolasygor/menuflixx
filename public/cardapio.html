@@ -109,6 +109,7 @@
     <div class="auth-field" id="signupPhoneWrap" hidden><label for="auPhone">WhatsApp (opcional)</label><input id="auPhone" inputmode="tel" placeholder="(41) 99747-8674" autocomplete="tel"></div>
     <p id="authMsg" class="muted auth-msg"></p>
     <button id="authSubmit" class="auth-submit">Entrar</button>
+    <button id="authSkip" class="ghost auth-skip" type="button" hidden>Ver cardápio sem entrar →</button>
     <button id="authCancel" class="ghost auth-cancel">Voltar</button>
   </div>
 </div>
@@ -194,7 +195,7 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
  readFavs();
  await restoreCustomer(); renderAuth();
  if(isAppDelivery){await loadServerFavs(); await loadRatings();}
- renderCats(); renderList();}
+ renderCats(); renderList(); maybeShowWelcome();}
 function renderCats(){const cats=isAppDelivery?['Todos','Favoritos',...new Set(dishes.map(x=>x.category||'Pratos'))]:catsOf();
  $('#cats').innerHTML=cats.map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${c==='Favoritos'?'♥ Favoritos':esc(c)}</button>`).join('');}
 function setCat(c){activeCat=c; renderCats(); renderList(); document.getElementById('listView').scrollIntoView();}
@@ -278,10 +279,19 @@ $('#storyView').addEventListener('touchend',e=>{if(touchX===null) return; const 
 // ---------- conta do cliente: entrar / criar conta / sair ----------
 // Cadastro e login com e-mail e senha. Sem login, tudo continua
 // funcionando (pedido de visitante, favorito só no celular).
-let authMode='login';
-function setAuthMode(m){authMode=m; $('#tabLogin').classList.toggle('active',m==='login'); $('#tabSignup').classList.toggle('active',m==='signup'); $('#authTitle').textContent=m==='signup'?'Criar sua conta':'Entrar na sua conta'; $('#authSub').textContent=m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Bem-vindo de volta! Entre para ver seus favoritos e pedidos.'; $('#authForgot').hidden=m!=='login'; $('#signupNameWrap').hidden=m!=='signup'; $('#signupPhoneWrap').hidden=m!=='signup'; $('#authSubmit').textContent=m==='signup'?'Criar conta':'Entrar'; $('#authMsg').textContent='';}
-function openAuth(){const l=$('#rlogo'), logo=$('#authLogo'); if(l && l.src && !l.hidden){logo.src=l.src; logo.hidden=false; $('#authAvatar').hidden=true;} else {logo.hidden=true; $('#authAvatar').hidden=false;} $('#authModal').hidden=false;}
-function closeAuth(){$('#authModal').hidden=true;}
+let authMode='login', welcomeMode=false;
+// Boas-vindas na primeira visita: o modal de entrar/cadastrar abre
+// sozinho, mas o login NÃO é obrigatório. Dispensar — pelo botão
+// "Ver cardápio sem entrar" OU pelo ✕ no canto — grava a escolha
+// (por restaurante) e o modal não reaparece nas próximas visitas.
+// Quem já está logado não vê as boas-vindas.
+const welcomeKey=()=>'mf_welcome_dismissed_'+slug;
+function welcomeDismissed(){try{return localStorage.getItem(welcomeKey())==='1';}catch(e){return true;}}
+function dismissWelcome(){try{localStorage.setItem(welcomeKey(),'1');}catch(e){}}
+function maybeShowWelcome(){if(customer) return; if(welcomeDismissed()) return; openAuth({welcome:true});}
+function setAuthMode(m){authMode=m; $('#tabLogin').classList.toggle('active',m==='login'); $('#tabSignup').classList.toggle('active',m==='signup'); $('#authTitle').textContent=welcomeMode?'Bem-vindo(a)!':(m==='signup'?'Criar sua conta':'Entrar na sua conta'); $('#authSub').textContent=welcomeMode?(m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Entre para ver seus favoritos, endereço e pedidos — ou continue sem entrar.'):(m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Bem-vindo de volta! Entre para ver seus favoritos e pedidos.'); $('#authForgot').hidden=m!=='login'; $('#signupNameWrap').hidden=m!=='signup'; $('#signupPhoneWrap').hidden=m!=='signup'; $('#authSubmit').textContent=m==='signup'?'Criar conta':'Entrar'; $('#authMsg').textContent='';}
+function openAuth(opts){welcomeMode=!!(opts&&opts.welcome); $('#authSkip').hidden=!welcomeMode; setAuthMode(authMode); const l=$('#rlogo'), logo=$('#authLogo'); if(l && l.src && !l.hidden){logo.src=l.src; logo.hidden=false; $('#authAvatar').hidden=true;} else {logo.hidden=true; $('#authAvatar').hidden=false;} $('#authModal').hidden=false;}
+function closeAuth(){if(welcomeMode){dismissWelcome(); welcomeMode=false; $('#authSkip').hidden=true;} $('#authModal').hidden=true;}
 async function submitAuth(){
  const email=$('#auEmail').value.trim(), pass=$('#auPass').value;
  $('#authMsg').textContent='';
@@ -294,7 +304,7 @@ async function submitAuth(){
    const d=await api('/api/customers/login',{method:'POST',body:{email,password:pass}});
    saveCustomer(d.token,d.customer);
   }
-  closeAuth();
+  closeAuth(); dismissWelcome();
   // Favoritos que estavam só neste celular sobem para a conta.
   if(isAppDelivery){await loadServerFavs(); renderCats(); renderList();}
  }catch(e){$('#authMsg').textContent=e.message;}
@@ -313,8 +323,9 @@ async function openHistory(){
    return `<div class="card" style="margin:10px 0"><b>Pedido #${o.id}</b> — ${esc(STATUS_LABEL[o.status]||o.status)}<br><span class="muted">${new Date(o.created_at+'Z').toLocaleString('pt-BR')}</span><br>${items}<br><b>${BRL(o.total_cents)}</b>${track}</div>`;}).join('');
  }catch(e){el.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}
 }
-$('#authBtn').onclick=openAuth;
+$('#authBtn').onclick=()=>openAuth();
 $('#authClose').onclick=closeAuth;
+$('#authSkip').onclick=closeAuth;
 $('#authForgot').onclick=()=>{$('#authMsg').textContent='Recuperação de senha ainda não está disponível. Se esqueceu a senha, fale com o restaurante.';};
 $('#authCancel').onclick=closeAuth;
 $('#tabLogin').onclick=()=>setAuthMode('login');
