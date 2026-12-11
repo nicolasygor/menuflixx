@@ -79,6 +79,11 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const catsOf=()=>['Todos',...new Set(dishes.map(x=>x.category||'Pratos'))];
 const visible=()=>activeCat==='Todos'?dishes:dishes.filter(x=>(x.category||'Pratos')===activeCat);
 async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name;
+ // Tráfego pago: guarda a origem (UTM) da visita na sessão — ela vai junto
+ // com o pedido — e registra a visita para o relatório do dono.
+ const utm={source:q.get('utm_source')||'',medium:q.get('utm_medium')||'',campaign:q.get('utm_campaign')||''};
+ try{sessionStorage.setItem('mf_utm',JSON.stringify(utm));}catch(e){}
+ fetch('/api/public/r/'+slug+'/visit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(utm)}).catch(()=>{});
  if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;}
  $('#rname').textContent=restaurantName;
  isDelivery=d.restaurant.mode==='delivery';
@@ -118,11 +123,12 @@ function add(id){cart[id]=(cart[id]||0)+1; update(); renderList();}
 function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update(); renderList();}
 function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
 function cartItems(){return Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})).filter(i=>i.qty>0);}
+function savedUtm(){try{return JSON.parse(sessionStorage.getItem('mf_utm')||'{}');}catch(e){return {};}}
 function cartTotal(){return cartItems().reduce((t,i)=>{const d=dishes.find(x=>x.id===i.dish_id); return t+(d?d.price_cents*i.qty:0);},0);}
 async function sendOrder(){
  const items=cartItems(); if(!items.length) return alert('Adicione um prato primeiro.');
  if(isDelivery){openCheckout(); return;}
- await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
+ await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items,utm:savedUtm()}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
 function openCheckout(){
  $('#checkoutSummary').innerHTML=cartItems().map(i=>{const d=dishes.find(x=>x.id===i.dish_id); return `<div class="orderitem"><span>${i.qty}x ${esc(d.name)}</span><span>${BRL(d.price_cents*i.qty)}</span></div>`;}).join('');
  $('#checkoutTotal').textContent='Total: '+BRL(cartTotal());
@@ -134,7 +140,7 @@ async function confirmDelivery(){
  if(!name||!phone||!address||!payment){$('#coMsg').textContent='Preencha nome, WhatsApp, endereço e forma de pagamento.'; return;}
  if(phone.replace(/\D/g,'').length<8){$('#coMsg').textContent='Informe um WhatsApp válido.'; return;}
  try{
-  const d=await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{items:cartItems(),delivery:{name,phone,address,payment}}});
+  const d=await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{items:cartItems(),delivery:{name,phone,address,payment},utm:savedUtm()}});
   cart={}; update(); renderList(); closeStory(); closeCheckout();
   const url='/acompanhar.html?r='+encodeURIComponent(slug)+'&pedido='+d.order_id+'&t='+encodeURIComponent(d.track_token||'');
   $('#trackText').textContent='Pedido #'+d.order_id+' recebido! Acompanhe aqui: recebido → preparando → pronto → saiu para entrega → entregue.';

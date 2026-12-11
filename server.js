@@ -84,6 +84,29 @@ CREATE TABLE IF NOT EXISTS order_status_history (
   status TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Tráfego pago: uma linha por visita ao cardápio público, com a origem
+-- (UTM) da URL quando presente. Visita sem UTM vira 'direto'.
+CREATE TABLE IF NOT EXISTS menu_visits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  source TEXT NOT NULL DEFAULT 'direto',
+  medium TEXT NOT NULL DEFAULT '',
+  campaign TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Gasto de campanhas registrado pelo dono, para CPA e ROAS.
+CREATE TABLE IF NOT EXISTS ad_campaigns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'direto',
+  medium TEXT NOT NULL DEFAULT '',
+  campaign TEXT NOT NULL DEFAULT '',
+  spend_cents INTEGER NOT NULL DEFAULT 0,
+  start_date TEXT DEFAULT '',
+  end_date TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY, user_id INTEGER, restaurant_id INTEGER,
   kind TEXT NOT NULL DEFAULT 'owner', created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -97,6 +120,9 @@ for (const [table, col, def] of [
   ['orders', 'customer_address', 'TEXT DEFAULT \'\''],
   ['orders', 'payment_method', 'TEXT DEFAULT \'\''],
   ['orders', 'track_token', 'TEXT DEFAULT \'\''],
+  ['orders', 'utm_source', 'TEXT DEFAULT \'\''],
+  ['orders', 'utm_medium', 'TEXT DEFAULT \'\''],
+  ['orders', 'utm_campaign', 'TEXT DEFAULT \'\''],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
@@ -212,6 +238,16 @@ function publicRestaurant(slug) {
   return db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, created_at FROM restaurants WHERE slug=?').get(slug);
 }
 function dishRow(r) { return { id: r.id, restaurant_id: r.restaurant_id, name: r.name, description: r.description, price_cents: r.price_cents, photo_url: r.photo_url, video_url: r.video_url, category: r.category, active: !!r.active, sort_order: r.sort_order }; }
+
+// ---------- tráfego pago (UTM) ----------
+// Origem de uma visita/pedido: utm_source da URL, em minúsculas; sem UTM
+// é 'direto'. medium/campaign são guardados como vieram (limite 80 chars).
+function normUtm(u) {
+  const s = (v) => String(v ?? '').trim().slice(0, 80);
+  const src = s(u && u.source || u && u.utm_source || '').toLowerCase();
+  return { source: src || 'direto', medium: s(u && u.medium || u && u.utm_medium || '').toLowerCase(), campaign: s(u && u.campaign || u && u.utm_campaign || '') };
+}
+function cleanDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : ''; }
 
 // ---------- acompanhamento de pedido ----------
 // Status do pedido (comida/delivery/mesa):
@@ -355,6 +391,36 @@ function ordersHandler(req, res) {
 }
 app.get('/api/restaurants/:id/orders', authOwner, ordersHandler);
 
+// ---------- campanhas de tráfego pago (dono) ----------
+// Gasto registrado pelo dono por campanha/período, para CPA e ROAS.
+// A campanha é ligada às visitas/pedidos pela origem (source) e, quando
+// informada, pela utm_campaign — assim o relatório cruza gasto com os
+// pedidos que vieram daquela origem/campanha.
+app.get('/api/restaurants/:id/campaigns', authOwner, (req, res) => {
+  const id = Number(req.params.id);
+  if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso a este restaurante.' });
+  res.json({ campaigns: db.prepare('SELECT * FROM ad_campaigns WHERE restaurant_id=? ORDER BY id DESC').all(id) });
+});
+app.post('/api/restaurants/:id/campaigns', authOwner, (req, res) => {
+  const id = Number(req.params.id);
+  if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso a este restaurante.' });
+  const b = req.body || {};
+  if (!String(b.name || '').trim()) return res.status(400).json({ error: 'Informe o nome da campanha.' });
+  const spend = Math.max(0, Math.round(Number(b.spend_cents || 0)));
+  const u = normUtm({ source: b.source, medium: b.medium, campaign: b.campaign });
+  const start = cleanDate(b.start_date), end = cleanDate(b.end_date);
+  if (start && end && start > end) return res.status(400).json({ error: 'Período inválido: início depois do fim.' });
+  const info = db.prepare('INSERT INTO ad_campaigns (restaurant_id, name, source, medium, campaign, spend_cents, start_date, end_date) VALUES (?,?,?,?,?,?,?,?)')
+    .run(id, String(b.name).trim().slice(0, 120), u.source, u.medium, u.campaign, spend, start, end);
+  res.json({ campaign: db.prepare('SELECT * FROM ad_campaigns WHERE id=?').get(Number(info.lastInsertRowid)) });
+});
+app.delete('/api/restaurants/:id/campaigns/:campaignId', authOwner, (req, res) => {
+  const id = Number(req.params.id);
+  if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso a este restaurante.' });
+  db.prepare('DELETE FROM ad_campaigns WHERE id=? AND restaurant_id=?').run(Number(req.params.campaignId), id);
+  res.json({ ok: true });
+});
+
 // ---------- relatórios do dono ----------
 // GET /api/restaurants/:id/report?period=today|7d|30d|month&from=YYYY-MM-DD&to=YYYY-MM-DD
 // Autenticada (token do dono) e filtrada por restaurant_id — nunca expõe
@@ -426,6 +492,51 @@ app.get('/api/restaurants/:id/report', authOwner, (req, res) => {
   }
   const statusMap = {};
   for (const o of sales) statusMap[o.status] = (statusMap[o.status] || 0) + 1;
+  // ---------- tráfego pago ----------
+  // Visitas ao cardápio no período, agrupadas por origem (source).
+  const visitRows = db.prepare("SELECT source, medium, campaign, COUNT(*) AS visits FROM menu_visits WHERE restaurant_id=? AND date(created_at) BETWEEN ? AND ? GROUP BY source, medium, campaign").all(id, from, to);
+  // Campanhas cujo período cruza o relatório (sem datas = sempre vale).
+  const campaigns = db.prepare("SELECT * FROM ad_campaigns WHERE restaurant_id=? AND (start_date IS NULL OR start_date = '' OR start_date <= ?) AND (end_date IS NULL OR end_date = '' OR end_date >= ?) ORDER BY id DESC").all(id, to, from);
+  const srcOf = (o) => String(o.utm_source || '').trim().toLowerCase() || 'direto';
+  const campOf = (o) => String(o.utm_campaign || '').trim();
+  const visitsBySource = {}, visitsByCamp = {};
+  for (const v of visitRows) {
+    visitsBySource[v.source] = (visitsBySource[v.source] || 0) + v.visits;
+    const ck = v.source + '|' + (v.campaign || '');
+    visitsByCamp[ck] = (visitsByCamp[ck] || 0) + v.visits;
+  }
+  const ordersBySource = {}, revenueBySource = {}, ordersByCamp = {}, revenueByCamp = {};
+  for (const o of valid) {
+    const s = srcOf(o), ck = s + '|' + campOf(o);
+    ordersBySource[s] = (ordersBySource[s] || 0) + 1;
+    revenueBySource[s] = (revenueBySource[s] || 0) + (o.total_cents || 0);
+    ordersByCamp[ck] = (ordersByCamp[ck] || 0) + 1;
+    revenueByCamp[ck] = (revenueByCamp[ck] || 0) + (o.total_cents || 0);
+  }
+  const spendBySource = {};
+  for (const c of campaigns) spendBySource[c.source] = (spendBySource[c.source] || 0) + (c.spend_cents || 0);
+  const trafficRow = (source, visits, orders, revenue, spend) => ({
+    source, visits, orders, revenue_cents: revenue, spend_cents: spend,
+    conversion: visits > 0 ? Number((orders / visits).toFixed(4)) : null,
+    cpa_cents: orders > 0 && spend > 0 ? Math.round(spend / orders) : null,
+    roas: spend > 0 ? Number((revenue / spend).toFixed(2)) : null,
+  });
+  const sources = [...new Set([...Object.keys(visitsBySource), ...Object.keys(ordersBySource), ...Object.keys(spendBySource)])].sort();
+  const traffic = {
+    by_source: sources.map((s) => trafficRow(s, visitsBySource[s] || 0, ordersBySource[s] || 0, revenueBySource[s] || 0, spendBySource[s] || 0)),
+    campaigns: campaigns.map((c) => {
+      // Métrica da campanha: visitas/pedidos da mesma origem e, se a
+      // campanha tem utm_campaign, só os daquela campanha.
+      const ck = c.source + '|' + (c.campaign || '');
+      const visits = c.campaign ? (visitsByCamp[ck] || 0) : (visitsBySource[c.source] || 0);
+      const ord = c.campaign ? (ordersByCamp[ck] || 0) : (ordersBySource[c.source] || 0);
+      const rev = c.campaign ? (revenueByCamp[ck] || 0) : (revenueBySource[c.source] || 0);
+      return { id: c.id, name: c.name, source: c.source, campaign: c.campaign, start_date: c.start_date, end_date: c.end_date, ...trafficRow(c.source, visits, ord, rev, c.spend_cents || 0) };
+    }),
+  };
+  const totVisits = Object.values(visitsBySource).reduce((a, b) => a + b, 0);
+  const totSpend = campaigns.reduce((a, c) => a + (c.spend_cents || 0), 0);
+  traffic.total = trafficRow('total', totVisits, valid.length, revenue, totSpend);
   res.json({
     restaurant_id: id, from, to, period,
     totals: {
@@ -441,6 +552,7 @@ app.get('/api/restaurants/:id/report', authOwner, (req, res) => {
     by_hour: byHour,
     by_payment: Object.values(payMap).sort((a, b) => b.orders - a.orders),
     by_status: Object.entries(statusMap).map(([status, orders]) => ({ status, orders })),
+    traffic,
   });
 });
 // A equipe usa /api/staff/orders (token de PIN) — ver abaixo.
@@ -488,6 +600,16 @@ app.get('/api/public/r/:slug', (req, res) => {
   const tables = db.prepare('SELECT label FROM tables_tbl WHERE restaurant_id=? ORDER BY id').all(r.id).map(t => t.label);
   res.json({ restaurant: r, dishes, tables });
 });
+// Visita ao cardápio público (para o relatório de tráfego pago).
+// Uma linha por carregamento do cardápio, com a origem (UTM) da URL.
+// Sem autenticação — é só contagem por restaurante, sem dados pessoais.
+app.post('/api/public/r/:slug/visit', (req, res) => {
+  const r = publicRestaurant(req.params.slug);
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const u = normUtm(req.body || {});
+  db.prepare('INSERT INTO menu_visits (restaurant_id, source, medium, campaign) VALUES (?,?,?,?)').run(r.id, u.source, u.medium, u.campaign);
+  res.json({ ok: true });
+});
 app.post('/api/public/r/:slug/orders', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
@@ -514,11 +636,14 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
     norm.push({ dish_id: d.id, name: d.name, qty, price_cents: d.price_cents });
   }
   const trackToken = crypto.randomBytes(16).toString('hex');
+  // Origem do pedido: a UTM que o cliente trouxe ao abrir o cardápio
+  // (o cardápio guarda na sessão e envia junto com o pedido).
+  const utm = normUtm((req.body || {}).utm || {});
   // Acompanhamento é SÓ delivery: pedido de mesa nasce 'open', como
   // sempre, sem status de preparo nem histórico. Delivery nasce 'recebido'.
   const initialStatus = isDelivery ? 'recebido' : 'open';
-  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token, customer_name, customer_phone, customer_address, payment_method) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, initialStatus, trackToken, cust.name, cust.phone, cust.address, cust.payment);
+  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token, customer_name, customer_phone, customer_address, payment_method, utm_source, utm_medium, utm_campaign) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, initialStatus, trackToken, cust.name, cust.phone, cust.address, cust.payment, utm.source, utm.medium, utm.campaign);
   if (isDelivery) recordHistory(Number(info.lastInsertRowid), 'recebido');
   res.json({ ok: true, order_id: Number(info.lastInsertRowid), total_cents: total, track_token: trackToken });
 });

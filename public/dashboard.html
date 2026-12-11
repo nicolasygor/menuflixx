@@ -46,6 +46,9 @@ async function loadReportCustom(rid){const f=document.getElementById('repFrom-'+
  if(!f||!t||f>t){$('#msg').textContent='Escolha um período válido (de — até).'; return;}
  document.querySelectorAll('#report-'+rid+' .rep-btns button[data-p]').forEach(b=>b.classList.remove('active'));
  loadReport(rid,'custom',f,t);}
+function reloadReport(rid){const p=reportPeriod[rid];
+ if(p==='custom'){const f=document.getElementById('repFrom-'+rid).value; const t=document.getElementById('repTo-'+rid).value; if(f&&t) return loadReport(rid,'custom',f,t);}
+ return loadReport(rid,p||'7d');}
 async function loadReport(rid,period,from,to){reportPeriod[rid]=period;
  document.querySelectorAll('#report-'+rid+' .rep-btns button[data-p]').forEach(b=>b.classList.toggle('active',b.dataset.p===period));
  const box=document.getElementById('reportBody-'+rid); if(!box) return;
@@ -58,6 +61,14 @@ async function loadReport(rid,period,from,to){reportPeriod[rid]=period;
   const hourBars=rep.by_hour.map(x=>`<div class="rep-bar" title="${fmtHour(x.hour)}: ${x.orders} pedido(s)"><em>${x.orders}</em><i style="height:${Math.max(6,Math.round(x.orders/maxHour*90))}px"></i><small>${fmtHour(x.hour)}</small></div>`).join('')||'<p class="muted">Sem pedidos no período.</p>';
   const top=rep.top_dishes.length?'<table><tr><th>Prato</th><th>Qtd.</th><th>Valor</th></tr>'+rep.top_dishes.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>${BRL(x.revenue_cents)}</td></tr>`).join('')+'</table>':'<p class="muted">Nenhum prato vendido no período.</p>';
   const pay=rep.by_payment.length?'<table><tr><th>Pagamento</th><th>Pedidos</th><th>Valor</th></tr>'+rep.by_payment.map(x=>`<tr><td>${esc(x.payment)}</td><td>${x.orders}</td><td>${BRL(x.revenue_cents)}</td></tr>`).join('')+'</table>':'';
+  // Tráfego pago: visitas por origem, conversão, gasto, CPA e ROAS.
+  const tr=rep.traffic||{by_source:[],campaigns:[],total:{visits:0,orders:0,revenue_cents:0,spend_cents:0,conversion:null,cpa_cents:null,roas:null}};
+  const pct=v=>v===null||v===undefined?'—':(v*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
+  const roas=v=>v===null||v===undefined?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigits:2})+'x';
+  const trafficRows=tr.by_source.map(x=>`<tr><td>${esc(x.source)}</td><td>${x.visits}</td><td>${x.orders}</td><td>${pct(x.conversion)}</td><td>${x.spend_cents?BRL(x.spend_cents):'—'}</td><td>${x.cpa_cents!==null&&x.cpa_cents!==undefined?BRL(x.cpa_cents):'—'}</td><td>${BRL(x.revenue_cents)}</td><td>${roas(x.roas)}</td></tr>`).join('');
+  const trafficTable=trafficRows?`<table><tr><th>Origem</th><th>Visitas</th><th>Pedidos</th><th>Conversão</th><th>Gasto</th><th>Custo/pedido</th><th>Vendido</th><th>ROAS</th></tr>${trafficRows}<tr><td><b>Total</b></td><td><b>${tr.total.visits}</b></td><td><b>${tr.total.orders}</b></td><td><b>${pct(tr.total.conversion)}</b></td><td><b>${tr.total.spend_cents?BRL(tr.total.spend_cents):'—'}</b></td><td><b>${tr.total.cpa_cents!==null&&tr.total.cpa_cents!==undefined?BRL(tr.total.cpa_cents):'—'}</b></td><td><b>${BRL(tr.total.revenue_cents)}</b></td><td><b>${roas(tr.total.roas)}</b></td></tr></table>`:'<p class="muted">Sem visitas ao cardápio no período. Compartilhe o link com UTM, ex.: ?utm_source=instagram&utm_medium=anuncio&utm_campaign=promo-smash</p>';
+  const campRows=tr.campaigns.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.source)}${c.campaign?' / '+esc(c.campaign):''}</td><td>${c.visits}</td><td>${c.orders}</td><td>${pct(c.conversion)}</td><td>${c.spend_cents?BRL(c.spend_cents):'—'}</td><td>${c.cpa_cents!==null&&c.cpa_cents!==undefined?BRL(c.cpa_cents):'—'}</td><td>${roas(c.roas)}</td><td><button class="ghost" onclick="delCampaign(${rid},${c.id})">Excluir</button></td></tr>`).join('');
+  const campTable=campRows?`<table><tr><th>Campanha</th><th>Origem</th><th>Visitas</th><th>Pedidos</th><th>Conversão</th><th>Gasto</th><th>Custo/pedido</th><th>ROAS</th><th></th></tr>${campRows}</table>`:'<p class="muted">Nenhuma campanha com gasto registrada neste período.</p>';
   box.innerHTML=`<div class="rep-stats">
    <div class="rep-stat"><b>${t.orders}</b><span>Pedidos</span></div>
    <div class="rep-stat"><b>${BRL(t.revenue_cents)}</b><span>Vendido</span></div>
@@ -67,8 +78,28 @@ async function loadReport(rid,period,from,to){reportPeriod[rid]=period;
   <h4>Pedidos por dia</h4><div class="rep-bars">${dayBars}</div>
   <h4>Pratos mais vendidos</h4>${top}
   <h4>Horários de pico${peak?` — pico às ${fmtHour(peak.hour)} (${peak.orders} pedido(s))`:''}</h4><div class="rep-bars">${hourBars}</div>
-  ${pay?'<h4>Por forma de pagamento</h4>'+pay:''}`;
+  ${pay?'<h4>Por forma de pagamento</h4>'+pay:''}
+  <h4>Tráfego pago</h4>
+  <p class="muted">Visitas ao cardápio por origem (UTM), conversão em pedidos, gasto, custo por pedido (CPA) e retorno sobre o gasto (ROAS = vendido ÷ gasto). Visita sem UTM conta como “direto”.</p>
+  ${trafficTable}
+  <h4>Campanhas com gasto</h4>${campTable}
+  <p class="muted">Registrar gasto de campanha:</p>
+  <label>Nome da campanha</label><input id="campName-${rid}" placeholder="Ex.: Anúncio Instagram — Smash da Casa">
+  <label>Origem</label><select id="campSource-${rid}"><option value="instagram">instagram</option><option value="facebook">facebook</option><option value="google">google</option><option value="whatsapp">whatsapp</option><option value="tiktok">tiktok</option><option value="direto">direto / outro</option></select>
+  <label>UTM da campanha (utm_campaign, opcional — deixa em branco para valer para toda a origem)</label><input id="campUtm-${rid}" placeholder="Ex.: promo-smash">
+  <label>Gasto (R$)</label><input id="campSpend-${rid}" type="number" step="0.01" placeholder="100,00">
+  <label>Início</label><input id="campFrom-${rid}" type="date"><label>Fim</label><input id="campTo-${rid}" type="date">
+  <button onclick="saveCampaign(${rid})">Registrar gasto</button>`;
  }catch(e){box.innerHTML='<p class="muted">Não foi possível carregar o relatório: '+esc(e.message)+'</p>';}}
+async function saveCampaign(rid){const name=document.getElementById('campName-'+rid).value.trim();
+ const spend=parseFloat(document.getElementById('campSpend-'+rid).value.replace(',','.'))||0;
+ if(!name){$('#msg').textContent='Informe o nome da campanha.'; return;}
+ if(spend<=0){$('#msg').textContent='Informe o gasto da campanha em R$.'; return;}
+ const body={name,source:document.getElementById('campSource-'+rid).value,campaign:document.getElementById('campUtm-'+rid).value.trim(),spend_cents:Math.round(spend*100),start_date:document.getElementById('campFrom-'+rid).value,end_date:document.getElementById('campTo-'+rid).value};
+ try{await api(`/api/restaurants/${rid}/campaigns`,{method:'POST',token,body}); $('#msg').textContent='Gasto registrado! ✅'; await reloadReport(rid);}
+ catch(e){$('#msg').textContent=e.message;}}
+async function delCampaign(rid,cid){if(!confirm('Excluir esta campanha e o gasto registrado?')) return;
+ await api(`/api/restaurants/${rid}/campaigns/${cid}`,{method:'DELETE',token}); $('#msg').textContent='Campanha excluída.'; await reloadReport(rid);}
 async function loadDishes(rid){const dd=await api(`/api/restaurants/${rid}/dishes`,{token});
  dishesByRestaurant[rid]=dd.dishes;
  const box=document.getElementById('dishes-'+rid); if(!box) return;
