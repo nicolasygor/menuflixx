@@ -1357,6 +1357,35 @@ app.post('/api/admin/restaurants/:id/block', authAdmin, (req, res) => {
   setRestaurantBlocked(req, res, !(req.body && req.body.blocked === false));
 });
 app.post('/api/admin/restaurants/:id/unblock', authAdmin, (req, res) => setRestaurantBlocked(req, res, false));
+// Transferir restaurante para outra conta (dono novo), pelo e-mail da
+// conta de destino. Só admin. Como pratos, pedidos, avaliações,
+// visitas, campanhas, favoritos e push são ligados por restaurant_id,
+// trocar owner_user_id move o restaurante INTEIRO de uma vez — nada
+// fica para trás. O dono antigo perde o acesso de dono na hora (todas
+// as consultas dele filtram por owner_user_id); o painel da equipe
+// (PIN) continua o mesmo, e o admin continua vendo tudo aqui.
+// E-mail sem conta NÃO move nada: a conta de destino precisa existir
+// antes (criada em /auth.html), para não transferir para o vazio.
+app.post('/api/admin/restaurants/:id/transfer', authAdmin, (req, res) => {
+  if (rateGuard(req, res, 'admin-transfer', '', 30)) return;
+  rateHit(req, 'admin-transfer', '');
+  const id = Number(req.params.id);
+  const r = db.prepare('SELECT r.id, r.slug, r.name, r.owner_user_id, u.email AS owner_email FROM restaurants r JOIN users u ON u.id=r.owner_user_id WHERE r.id=?').get(id);
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const email = String((req.body || {}).email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ error: 'Informe o e-mail da conta de destino.' });
+  }
+  const dest = db.prepare('SELECT id, email FROM users WHERE email=?').get(email);
+  if (!dest) {
+    return res.status(404).json({ error: 'Nenhuma conta com o e-mail ' + email + '. Crie a conta primeiro (Entrar / Criar conta) e tente de novo. Nada foi transferido.' });
+  }
+  if (dest.id === r.owner_user_id) {
+    return res.status(400).json({ error: 'Este restaurante já pertence à conta ' + email + '.' });
+  }
+  db.prepare('UPDATE restaurants SET owner_user_id=? WHERE id=?').run(dest.id, id);
+  res.json({ ok: true, restaurant: { id: r.id, slug: r.slug, name: r.name }, from_email: r.owner_email, to_email: dest.email });
+});
 // Apagar restaurante: confirmação forte — o corpo precisa trazer
 // confirm_name EXATAMENTE igual ao nome do restaurante. Apaga em
 // cascata pratos, mesas, pedidos, avaliações, visitas, campanhas,

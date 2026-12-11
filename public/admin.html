@@ -30,7 +30,7 @@
 <body class="platform">
 <div class="wrap">
   <header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div><h1>Administrador da plataforma</h1></header>
-  <p class="muted">Só o dono da MenuFlixx (Nicolas) vê esta área. Aqui dá para ver pedidos e vendas de cada restaurante, bloquear/desbloquear e apagar restaurante.</p>
+  <p class="muted">Só o dono da MenuFlixx (Nicolas) vê esta área. Aqui dá para ver pedidos e vendas de cada restaurante, bloquear/desbloquear, transferir para outra conta e apagar restaurante.</p>
   <div id="msg" class="muted" role="status"></div>
   <div id="list"></div>
   <div id="ordersPanel"></div>
@@ -77,6 +77,7 @@ async function loadRestaurants() {
         ${r.blocked
           ? `<button class="ghost" data-action="unblock" data-id="${Number(r.id)}">Desbloquear</button>`
           : `<button class="ghost" data-action="block" data-id="${Number(r.id)}">Bloquear</button>`}
+        <button class="ghost" data-action="transfer" data-id="${Number(r.id)}">Transferir</button>
         <button class="admin-danger" data-action="delete" data-id="${Number(r.id)}">Apagar restaurante</button>
       </div>
     </section>`).join('');
@@ -109,6 +110,18 @@ async function toggleBlock(r, blocked) {
   await loadRestaurants();
 }
 
+async function transferRestaurant(r) {
+  const email = prompt(`Transferir o restaurante "${r.name}" para outra conta.\n\nInforme o e-mail da conta de destino (a conta precisa já existir):`);
+  if (email === null) return;
+  const dest = email.trim().toLowerCase();
+  if (!dest) { $('#msg').textContent = 'Informe o e-mail da conta de destino.'; return; }
+  if (!confirm(`Transferir "${r.name}" de ${r.owner_email} para ${dest}?\n\nO restaurante inteiro (cardápio, pedidos e relatórios) passa a ser da conta nova, e o dono atual perde o acesso de dono a ele. O PIN da equipe continua o mesmo.`)) return;
+  const d = await api('/api/admin/restaurants/' + r.id + '/transfer', { method: 'POST', token, body: { email: dest } });
+  $('#ordersPanel').innerHTML = '';
+  $('#msg').textContent = `Restaurante "${r.name}" transferido para ${d.to_email}.`;
+  await loadRestaurants();
+}
+
 async function deleteRestaurant(r) {
   // Confirmação forte em duas etapas: aviso + digitar o nome exato.
   // O servidor confere o nome de novo — não é só trava de navegador.
@@ -131,6 +144,7 @@ $('#list').addEventListener('click', async (e) => {
     if (btn.dataset.action === 'orders') await showOrders(r.id);
     else if (btn.dataset.action === 'block') await toggleBlock(r, true);
     else if (btn.dataset.action === 'unblock') await toggleBlock(r, false);
+    else if (btn.dataset.action === 'transfer') await transferRestaurant(r);
     else if (btn.dataset.action === 'delete') await deleteRestaurant(r);
   } catch (err) {
     $('#msg').textContent = err.message;
