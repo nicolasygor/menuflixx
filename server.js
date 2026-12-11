@@ -1314,6 +1314,25 @@ app.post('/api/public/r/:slug/orders/:orderId/rate', (req, res) => {
 // garçom/pedir a conta não é venda. "No mês" usa o mês UTC de
 // created_at, como os relatórios do dono.
 const ADMIN_SALE = "o.type IN ('order','delivery') AND o.status <> 'cancelado'";
+// Seções internas da página inicial (Nobre Smash, demonstração e área
+// do administrador): o conteúdo NÃO vai no index.html público — só é
+// entregue por esta rota, atrás de authAdmin. Sem login: 401; dono
+// comum/cliente: 403; só o administrador recebe as seções.
+app.get('/api/admin/home-sections', authAdmin, (req, res) => {
+  res.json({ sections: [
+    { title: 'Nobre Smash — delivery', text: 'Hamburgueria delivery. Veja o cardápio e faça seu pedido.', links: [
+      { href: '/cardapio.html?r=nobre-smash', label: 'Ver cardápio delivery', primary: true },
+      { href: '/painel.html?r=nobre-smash', label: 'Painel da equipe' },
+    ] },
+    { title: 'Ver demonstração', text: 'Bar do Rubinho — restaurante de demonstração, sem pedido real.', links: [
+      { href: '/cardapio.html?r=bar-do-rubinho&mesa=01', label: 'Ver cardápio do cliente', primary: true },
+      { href: '/painel.html?r=bar-do-rubinho', label: 'Painel da equipe' },
+    ] },
+    { title: 'Para o dono da plataforma', text: 'Nicolas: lista de todos os restaurantes cadastrados.', muted: true, links: [
+      { href: '/admin.html', label: 'Área do administrador' },
+    ] },
+  ], note: 'Como funciona: QR na mesa → cliente abre o cardápio em vídeo → pede → cozinha/garçom recebe no painel → marca como atendido.' });
+});
 app.get('/api/admin/restaurants', authAdmin, (req, res) => {
   const rows = db.prepare(`SELECT r.id, r.slug, r.name, r.mode, r.blocked, r.created_at, u.email AS owner_email,
     (SELECT COUNT(*) FROM dishes WHERE restaurant_id=r.id) AS dishes,

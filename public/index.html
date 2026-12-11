@@ -6,12 +6,38 @@
 <div class="card"><h2>Para o restaurante</h2>
 <p>Crie sua conta, cadastre seu cardápio com fotos e vídeos, e receba pedidos no painel da equipe.</p>
 <div class="row"><a href="/auth.html"><button>Entrar / Criar conta</button></a><a href="/dashboard.html"><button class="ghost">Meu painel</button></a></div></div>
-<div class="card"><h2>Nobre Smash — delivery</h2>
-<p>Hamburgueria delivery. Veja o cardápio e faça seu pedido.</p>
-<div class="row"><a href="/cardapio.html?r=nobre-smash"><button>Ver cardápio delivery</button></a><a href="/painel.html?r=nobre-smash"><button class="ghost">Painel da equipe</button></a></div></div>
-<div class="card"><h2>Ver demonstração</h2>
-<p>Bar do Rubinho — restaurante de demonstração, sem pedido real.</p>
-<div class="row"><a href="/cardapio.html?r=bar-do-rubinho&mesa=01"><button>Ver cardápio do cliente</button></a><a href="/painel.html?r=bar-do-rubinho"><button class="ghost">Painel da equipe</button></a></div></div>
-<div class="card"><h2>Para o dono da plataforma</h2><p class="muted">Nicolas: lista de todos os restaurantes cadastrados.</p><a href="/admin.html"><button class="ghost">Área do administrador</button></a></div>
-<p class="muted">Como funciona: QR na mesa → cliente abre o cardápio em vídeo → pede → cozinha/garçom recebe no painel → marca como atendido.</p>
-<p class="muted"><a href="/privacidade.html">Privacidade</a></p></div><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>
+<!-- Seções internas não ficam neste arquivo: só o servidor
+     entrega, e só para o administrador da plataforma. -->
+<div id="adminSections"></div>
+<p class="muted"><a href="/privacidade.html">Privacidade</a></p></div>
+<script src="/app.js"></script>
+<script>
+// Página pública: só o cartão acima. Se houver login de dono, pergunta
+// ao servidor se é o administrador — quem decide é o servidor
+// (authAdmin); sem login ou dono comum, nada mais aparece.
+(async function () {
+  var token = getToken('mf_token');
+  if (!token) return;
+  var data;
+  try { data = await api('/api/admin/home-sections', { token: token }); }
+  catch (e) { return; } // 401/403: não é admin, página fica só pública
+  var box = document.getElementById('adminSections');
+  (data.sections || []).forEach(function (s) {
+    var card = document.createElement('div'); card.className = 'card';
+    var h = document.createElement('h2'); h.textContent = s.title; card.appendChild(h);
+    var p = document.createElement('p'); if (s.muted) p.className = 'muted'; p.textContent = s.text; card.appendChild(p);
+    var row = document.createElement('div'); row.className = 'row';
+    (s.links || []).forEach(function (l) {
+      var a = document.createElement('a'); a.href = l.href;
+      var b = document.createElement('button'); if (!l.primary) b.className = 'ghost'; b.textContent = l.label;
+      a.appendChild(b); row.appendChild(a);
+    });
+    card.appendChild(row); box.appendChild(card);
+  });
+  if (data.note) {
+    var note = document.createElement('p'); note.className = 'muted'; note.textContent = data.note;
+    box.appendChild(note);
+  }
+})();
+if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); }); }
+</script></body></html>
