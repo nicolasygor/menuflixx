@@ -12,7 +12,29 @@ const bcrypt = require('bcryptjs');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = process.env.PORT || 3000;
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'menuflixx.db');
+// Onde fica o banco SQLite.
+// Ordem de prioridade:
+//   1. DB_PATH (definido manualmente — ex.: /data/menuflixx.db no Railway)
+//   2. RAILWAY_VOLUME_MOUNT_PATH (o Railway injeta essa variável sozinho
+//      quando um volume é anexado ao serviço — ex.: /data)
+//   3. menuflixx.db ao lado do server.js (desenvolvimento local)
+// O volume do Railway NÃO é criado por código nem por railway.json:
+// ele é anexado no painel do Railway (ver README, "Banco em produção").
+// Sem volume, o arquivo vive no container efêmero e some a cada redeploy.
+function resolveDbPath() {
+  if (process.env.DB_PATH) return process.env.DB_PATH;
+  if (process.env.RAILWAY_VOLUME_MOUNT_PATH) return path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH, 'menuflixx.db');
+  return path.join(__dirname, 'menuflixx.db');
+}
+const DB_PATH = resolveDbPath();
+// Cria o diretório do banco se não existir (ex.: /data no primeiro boot
+// com o volume montado, ou /tmp/... nos testes). Sem isso, o
+// DatabaseSync quebra com "unable to open database file" no volume vazio.
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+if (DB_PATH.startsWith('/data/') && !process.env.RAILWAY_VOLUME_MOUNT_PATH) {
+  console.log('[menuflixx] AVISO: DB_PATH aponta para /data, mas nenhum volume do Railway está montado (RAILWAY_VOLUME_MOUNT_PATH ausente). O servidor vai subir, mas os dados serão perdidos no próximo redeploy. Anexe o volume no painel do Railway.');
+}
+console.log(`[menuflixx] Banco SQLite: ${DB_PATH}`);
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 if (!process.env.SESSION_SECRET) console.log('[menuflixx] SESSION_SECRET não definido — gerado um temporário para esta execução. Defina um fixo em produção.');
 
@@ -75,6 +97,65 @@ for (const [table, col, def] of [
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
+
+// ---------- manifests PWA por restaurante ----------
+// Cada restaurante tem o seu próprio app, separado:
+//   (1) App geral do dono: /manifest.json (estático, start_url /dashboard.html)
+//   (2) Cardápio do cliente: /manifest/<slug>.json (também /manifest-<slug>.json)
+//       start_url /cardapio.html?r=<slug> (mesa=01 quando o restaurante é modo mesa)
+//   (3) Painel da equipe: /manifest/<slug>/panel.json (também /manifest-panel-<slug>.json)
+//       start_url /painel.html?r=<slug>
+// O manifest é montado a partir do restaurante no banco, por isso o ícone,
+// o nome e as cores são os daquele restaurante — nada misturado. Um
+// restaurante nunca abre o cardápio ou o painel de outro: o start_url
+// carrega o slug, e todas as consultas de pedidos/cardápio são filtradas
+// por restaurant_id (ver rotas /api/public/r/:slug e /api/staff).
+// Se o slug não existir, devolve 404 — nunca o manifest de outro restaurante.
+function restaurantIcons(slug) {
+  const icons = [];
+  for (const size of [192, 512]) {
+    const file = path.join(__dirname, 'public', 'assets', `icon-${slug}-${size}.png`);
+    if (fs.existsSync(file)) {
+      icons.push({ src: `/assets/icon-${slug}-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose: size === 512 ? 'any maskable' : 'any' });
+    }
+  }
+  if (!icons.length) {
+    icons.push({ src: '/assets/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' });
+    icons.push({ src: '/assets/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' });
+  }
+  return icons;
+}
+function restaurantManifest(slug, kind) {
+  const r = db.prepare('SELECT slug, name, color_primary, color_accent, mode FROM restaurants WHERE slug = ?').get(slug);
+  if (!r) return null;
+  const color = r.color_primary || '#0d0b09';
+  const base = {
+    lang: 'pt-BR',
+    scope: '/',
+    display: 'standalone',
+    orientation: 'portrait',
+    background_color: color,
+    theme_color: color,
+    icons: restaurantIcons(r.slug),
+  };
+  if (kind === 'panel') {
+    return { ...base, name: `Painel — ${r.name}`, short_name: `${r.name} Painel`.slice(0, 24), description: `Painel da equipe do ${r.name}: pedidos, chamar garçom e pedir a conta.`, start_url: `/painel.html?r=${r.slug}` };
+  }
+  const start = r.mode === 'mesa' ? `/cardapio.html?r=${r.slug}&mesa=01` : `/cardapio.html?r=${r.slug}`;
+  return { ...base, name: `${r.name} — Cardápio`, short_name: r.name.slice(0, 24), description: `Cardápio em vídeo do ${r.name}.`, start_url: start };
+}
+function sendManifest(res, slug, kind) {
+  const m = restaurantManifest(slug, kind);
+  if (!m) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  res.type('application/manifest+json').json(m);
+}
+app.get('/manifest/:slug.json', (req, res) => sendManifest(res, req.params.slug, 'menu'));
+app.get('/manifest/:slug/panel.json', (req, res) => sendManifest(res, req.params.slug, 'panel'));
+// Atenção à ordem: o alias do painel vem antes do alias do cardápio,
+// senão /manifest-:slug.json casa com "panel-nobre-smash" e dá 404.
+app.get('/manifest-panel-:slug.json', (req, res) => sendManifest(res, req.params.slug, 'panel'));
+app.get('/manifest-:slug.json', (req, res) => sendManifest(res, req.params.slug, 'menu'));
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- helpers ----------

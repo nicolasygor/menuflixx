@@ -7,9 +7,45 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
+const fs = require('fs');
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'menuflixx.db');
+const DB_PATH = (() => {
+  if (process.env.DB_PATH) return process.env.DB_PATH;
+  if (process.env.RAILWAY_VOLUME_MOUNT_PATH) return path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH, 'menuflixx.db');
+  return path.join(__dirname, 'menuflixx.db');
+})();
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 const db = new DatabaseSync(DB_PATH);
+// Cria as tabelas se o banco estiver vazio (ex.: primeiro uso do volume
+// no Railway, antes do servidor ter subido). Mesma estrutura do server.js.
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'owner', created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS restaurants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_user_id INTEGER NOT NULL REFERENCES users(id),
+  slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+  logo_url TEXT DEFAULT '', color_primary TEXT DEFAULT '#1f6f5c',
+  color_accent TEXT DEFAULT '#c4a35a', staff_pin_hash TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'mesa',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS dishes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, description TEXT DEFAULT '', price_cents INTEGER NOT NULL DEFAULT 0,
+  photo_url TEXT DEFAULT '', video_url TEXT DEFAULT '', category TEXT DEFAULT 'Pratos',
+  active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS tables_tbl (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  label TEXT NOT NULL
+);
+`);
 
 const email = (process.env.DEMO_EMAIL || 'demo@menuflixx.local').toLowerCase();
 const password = process.env.DEMO_PASSWORD || crypto.randomBytes(9).toString('base64url');

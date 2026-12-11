@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Entrar — MenuFlixx</title><link rel="stylesheet" href="/style.css"></head>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Entrar — MenuFlixx</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body><div class="wrap"><h1>Entrar no MenuFlixx</h1>
 <div class="card"><label>E-mail</label><input id="email" type="email" placeholder="voce@restaurante.com.br">
 <label>Senha (mín. 8 caracteres)</label><input id="pass" type="password">
@@ -10,4 +10,4 @@ async function go(mode){const email=$('#email').value, password=$('#pass').value
  try{const d=await api(mode==='login'?'/api/auth/login':'/api/auth/signup',{method:'POST',body:{email,password}}); setToken('mf_token',d.token); location.href='/dashboard.html';}
  catch(e){$('#msg').textContent=e.message;}}
 $('#login').onclick=()=>go('login'); $('#signup').onclick=()=>go('signup');
-</script></body></html>
+</script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

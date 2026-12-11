@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Painel da equipe — MenuFlixx</title><link rel="stylesheet" href="/style.css"></head>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Painel da equipe — MenuFlixx</title><link rel="stylesheet" href="/style.css"><script>(function(){var q=new URLSearchParams(location.search);var s=q.get('r');if(s){var l=document.createElement('link');l.rel='manifest';l.href='/manifest/'+encodeURIComponent(s)+/panel.json';document.head.appendChild(l);}})();</script><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body><div class="wrap"><img id="plogo" class="rlogo" alt="" hidden><h1 id="title">Painel da equipe</h1><p class="muted">Só a equipe deste restaurante vê estes pedidos. Atualiza sozinho a cada 4 segundos.</p>
 <div class="card" id="loginCard"><label>PIN da equipe</label><input id="pin" inputmode="numeric" type="password" placeholder="PIN criado pelo dono do restaurante">
 <button id="enter">Entrar no painel</button><p id="msg" class="muted"></p></div>
@@ -71,8 +71,8 @@ async function load(){try{const d=await api('/api/staff/orders',{token:getToken(
 }catch(e){$('#loginCard').style.display='block'; $('#panel').style.display='none';}}
 async function attend(id){await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}}); load();}
 $('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>o.status==='open').map(o=>o.id); for(const id of ids){try{await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}});}catch(e){}} load();};
-async function loadLogo(){try{const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name||restaurantName; if(d.restaurant.logo_url){const l=$('#plogo'); l.src=d.restaurant.logo_url; l.hidden=false;}}catch(e){}}
+async function loadLogo(){try{const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name||restaurantName; if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;} if(d.restaurant.logo_url){const l=$('#plogo'); l.src=d.restaurant.logo_url; l.hidden=false;}}catch(e){}}
 $('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setToken('mf_staff',d.token); restaurantName=d.restaurant.name; $('#title').textContent='Painel — '+d.restaurant.name; loadLogo(); load();}catch(e){$('#msg').textContent=e.message;}};
 if(getToken('mf_staff')){loadLogo(); load();}
 setInterval(()=>{if(getToken('mf_staff')) load();},4000);
-</script></body></html>
+</script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

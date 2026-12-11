@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MenuFlixx — cardápio em vídeo</title><link rel="stylesheet" href="/style.css"></head>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MenuFlixx — cardápio em vídeo</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body><div class="wrap">
 <h1>MenuFlixx</h1>
 <p class="muted">Cardápio em vídeo para bares e restaurantes. O cliente vê o prato em vídeo, pede na mesa, chama o garçom e pede a conta. A cozinha recebe na hora.</p>
@@ -13,4 +13,4 @@
 <div class="row"><a href="/cardapio.html?r=bar-do-rubinho&mesa=01"><button>Ver cardápio do cliente</button></a><a href="/painel.html?r=bar-do-rubinho"><button class="ghost">Painel da equipe</button></a></div></div>
 <div class="card"><h2>Para o dono da plataforma</h2><p class="muted">Nicolas: lista de todos os restaurantes cadastrados.</p><a href="/admin.html"><button class="ghost">Área do administrador</button></a></div>
 <p class="muted">Como funciona: QR na mesa → cliente abre o cardápio em vídeo → pede → cozinha/garçom recebe no painel → marca como atendido.</p>
-</div></body></html>
+</div><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

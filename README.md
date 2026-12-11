@@ -28,6 +28,9 @@ no seu painel. O dono da plataforma (Nicolas) vê todos os restaurantes.
   restaurantes, dono, pratos e pedidos. O login admin é o e-mail
   definido em `ADMIN_EMAIL` (ver abaixo).
 - **Banco:** SQLite (`menuflixx.db`, criado sozinho), sem build step.
+  Em produção no Railway ele vive no volume persistente em `/data`
+  (ver "Banco em produção" abaixo) — sem o volume, o arquivo some a
+  cada redeploy.
 
 ## Rodar localmente
 
@@ -109,11 +112,42 @@ e prova o isolamento entre restaurantes.
    comando de início `npm start`. Os dois têm plano gratuito para começar.
    Defina as variáveis de ambiente: `SESSION_SECRET` (uma frase longa
    e aleatória), `ADMIN_EMAIL` (seu e-mail) e `PORT` (a plataforma define).
-3. **Banco em produção:** o SQLite grava em arquivo (`menuflixx.db`).
-   Em hospedagem gratuita o arquivo pode ser apagado quando o serviço
-   reinicia — para produção de verdade, troque o SQLite por um Postgres
-   gerenciado (Railway/Render oferecem) e ajuste `server.js` para usar
-   ele. A estrutura de tabelas é a mesma.
+3. **Banco em produção — VOLUME PERSISTENTE (obrigatório, senão o banco some):**
+   Por padrão o Railway usa armazenamento efêmero: a cada redeploy ele
+   cria um container novo e o arquivo `menuflixx.db` some junto com
+   contas, restaurantes, pratos e pedidos. Para não perder mais nada:
+   - **O volume NÃO é criado por código nem por `railway.json`** — a
+     documentação oficial do Railway só prevê criá-lo pelo painel
+     (ou pela CLI). O `railway.json` deste repo só define build e
+     healthcheck; ele não anexa volume nenhum.
+   - **No painel do Railway:** abra o projeto → clique no serviço
+     do MenuFlixx → pressione `⌘K` (ou botão direito no canvas) →
+     **Add Volume** → selecione o serviço → **Mount Path: `/data`** →
+     Add. (Também dá pela CLI: `railway volume add` e depois ligar
+     o volume ao serviço.)
+   - **Variável de ambiente: nenhuma ação obrigatória.** Ao anexar o
+     volume, o Railway injeta sozinho `RAILWAY_VOLUME_MOUNT_PATH=/data`
+     e o servidor passa a usar `/data/menuflixx.db` automaticamente.
+     Se preferir ser explícito, defina também `DB_PATH=/data/menuflixx.db`
+     nas Variables do serviço.
+   - **Redeploy:** anexar o volume já dispara um redeploy. O servidor
+     cria o diretório e as tabelas sozinho no primeiro boot no volume.
+   - **Atenção — migração única:** o volume começa **vazio**. Os dados
+     que estavam no container antigo não migram sozinhos. Depois de
+     anexar o volume, recrie a conta e os restaurantes **uma última
+     vez** (via `/auth.html` ou pelo script de recriação) e depois
+     nunca mais — os próximos redeploys mantêm tudo.
+   - **Como confirmar que funcionou:** depois do deploy com volume,
+     crie um prato de teste, faça um novo deploy (qualquer push) e veja
+     se o prato continua lá. Se sumir, o volume não está montado: confira
+     em Settings → Volumes e veja no log do deploy a linha
+     `Banco SQLite: /data/menuflixx.db`. Se o log mostrar
+     `menuflixx.db` sem `/data`, o volume não foi anexado.
+   - Alternativa (só se o volume for inviável): Postgres gerenciado do
+     Railway. Exigiria trocar `node:sqlite` por um driver `pg` e usar
+     `DATABASE_URL` — não está implementado, e tem custo de banco
+     gerenciado. O volume é mais simples, mais barato e mantém o
+     SQLite atual.
 4. **Domínio:** compre `menuflixx.com.br` (ou outro) e aponte para a
    hospedagem. O link do cliente fica
    `https://menuflixx.com.br/cardapio.html?r=bar-do-rubinho&mesa=01`

@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cardápio — MenuFlixx</title><link rel="stylesheet" href="/style.css"></head>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cardápio — MenuFlixx</title><link rel="stylesheet" href="/style.css"><script>(function(){var q=new URLSearchParams(location.search);var s=q.get('r');if(s){var l=document.createElement('link');l.rel='manifest';l.href='/manifest/'+encodeURIComponent(s)+'.json';document.head.appendChild(l);}})();</script><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body>
 <!-- Tela (a): lista do cardápio, agrupada por categoria -->
 <div id="listView" class="listview">
@@ -69,6 +69,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const catsOf=()=>['Todos',...new Set(dishes.map(x=>x.category||'Pratos'))];
 const visible=()=>activeCat==='Todos'?dishes:dishes.filter(x=>(x.category||'Pratos')===activeCat);
 async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name;
+ if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;}
  $('#rname').textContent=restaurantName;
  isDelivery=d.restaurant.mode==='delivery';
  if(isDelivery){
@@ -144,4 +145,4 @@ let touchX=null;
 $('#storyView').addEventListener('touchstart',e=>{touchX=e.touches[0].clientX;},{passive:true});
 $('#storyView').addEventListener('touchend',e=>{if(touchX===null) return; const dx=e.changedTouches[0].clientX-touchX; touchX=null; if(dx<-50) nextStory(); else if(dx>50) prevStory();},{passive:true});
 load();
-</script></body></html>
+</script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>
