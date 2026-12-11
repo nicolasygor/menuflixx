@@ -122,6 +122,26 @@ CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY, user_id INTEGER, restaurant_id INTEGER,
   kind TEXT NOT NULL DEFAULT 'owner', created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Conta do cliente (quem pede no cardápio): nome, e-mail único e senha
+-- com hash bcrypt, como a do dono. Nada de senha em texto claro e nada
+-- de verificação por e-mail por enquanto (sem envio de e-mail).
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT '',
+  email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Favoritos do cliente por restaurante+prato. Sem login o favorito
+-- continua só no celular (localStorage); com login, fica aqui e aparece
+-- em qualquer celular com a mesma conta.
+CREATE TABLE IF NOT EXISTS customer_favorites (
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  dish_id INTEGER NOT NULL REFERENCES dishes(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (customer_id, restaurant_id, dish_id)
+);
 `);
 // Migrações leves (bancos antigos não têm estas colunas):
 for (const [table, col, def] of [
@@ -136,6 +156,7 @@ for (const [table, col, def] of [
   ['orders', 'utm_medium', 'TEXT DEFAULT \'\''],
   ['orders', 'utm_campaign', 'TEXT DEFAULT \'\''],
   ['orders', 'archived', 'INTEGER NOT NULL DEFAULT 0'],
+  ['orders', 'customer_id', 'INTEGER'],
   ['dishes', 'promo_price_cents', 'INTEGER NOT NULL DEFAULT 0'],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
@@ -239,6 +260,17 @@ function authStaffOrOwner(req, res, next) {
   if (!p || !p.restaurant_id) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
   req.staff = p; next();
 }
+// Cliente (quem pede no cardápio): token kind 'customer', assinado com
+// o mesmo SESSION_SECRET. O cliente só vê os PRÓPRIOS dados — favoritos
+// e pedidos são sempre filtrados por customer_id.
+function authCustomer(req, res, next) {
+  const p = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
+  if (!p || p.kind !== 'customer' || !p.customer_id) return res.status(401).json({ error: 'Faça login para continuar.' });
+  const c = db.prepare('SELECT id FROM customers WHERE id=?').get(p.customer_id);
+  if (!c) return res.status(401).json({ error: 'Faça login para continuar.' });
+  req.customer = p; next();
+}
+function customerPublic(c) { return { id: c.id, name: c.name, email: c.email, phone: c.phone || '', address: c.address || '' }; }
 // Dono do restaurante OU equipe (com token válido) — e SEMPRE do mesmo restaurant_id.
 function checkRestaurantAccess(req, restaurantId) {
   if (req.user) {
@@ -318,6 +350,89 @@ app.post('/api/auth/login', (req, res) => {
 app.get('/api/auth/me', authOwner, (req, res) => {
   const u = db.prepare('SELECT id, email, role FROM users WHERE id=?').get(req.user.user_id);
   res.json({ user: u });
+});
+
+// ---------- conta do cliente (cardápio) ----------
+// Cadastro/login com e-mail e senha (mín. 6 caracteres), e-mail único
+// (minúsculo). Token kind 'customer' — o mesmo formato assinado do dono,
+// mas sem acesso a nada de dono/equipe. Sem verificação por e-mail.
+app.post('/api/customers/signup', (req, res) => {
+  const { name, email, password, phone } = req.body || {};
+  if (!String(name || '').trim()) return res.status(400).json({ error: 'Informe seu nome.' });
+  if (!/^\S+@\S+\.\S+$/.test(String(email || ''))) return res.status(400).json({ error: 'E-mail inválido.' });
+  if (String(password || '').length < 6) return res.status(400).json({ error: 'A senha precisa ter no mínimo 6 caracteres.' });
+  const em = String(email).toLowerCase();
+  if (db.prepare('SELECT id FROM customers WHERE email=?').get(em)) return res.status(409).json({ error: 'Este e-mail já tem conta. Faça login.' });
+  const info = db.prepare('INSERT INTO customers (name, email, password_hash, phone) VALUES (?,?,?,?)')
+    .run(String(name).trim().slice(0, 120), em, bcrypt.hashSync(String(password), 10), String(phone || '').trim().slice(0, 30));
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(info.lastInsertRowid));
+  res.json({ token: signToken({ kind: 'customer', customer_id: c.id }), customer: customerPublic(c) });
+});
+app.post('/api/customers/login', (req, res) => {
+  const { email, password } = req.body || {};
+  const c = db.prepare('SELECT * FROM customers WHERE email=?').get(String(email || '').toLowerCase());
+  if (!c || !bcrypt.compareSync(String(password || ''), c.password_hash)) return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+  res.json({ token: signToken({ kind: 'customer', customer_id: c.id }), customer: customerPublic(c) });
+});
+app.get('/api/customers/me', authCustomer, (req, res) => {
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(req.customer.customer_id);
+  res.json({ customer: customerPublic(c) });
+});
+// Atualiza nome, WhatsApp e endereço salvos (usados para pré-preencher
+// o checkout). O endereço também é salvo automaticamente ao pedir.
+app.put('/api/customers/me', authCustomer, (req, res) => {
+  const b = req.body || {};
+  const cur = db.prepare('SELECT * FROM customers WHERE id=?').get(req.customer.customer_id);
+  db.prepare('UPDATE customers SET name=?, phone=?, address=? WHERE id=?').run(
+    String(b.name ?? cur.name).trim().slice(0, 120) || cur.name,
+    String(b.phone ?? cur.phone).trim().slice(0, 30),
+    String(b.address ?? cur.address).trim().slice(0, 300),
+    req.customer.customer_id);
+  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(req.customer.customer_id);
+  res.json({ customer: customerPublic(c) });
+});
+// Favoritos do cliente neste restaurante (só os dele).
+app.get('/api/customers/favorites', authCustomer, (req, res) => {
+  const r = publicRestaurant(String(req.query.r || ''));
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const rows = db.prepare('SELECT dish_id FROM customer_favorites WHERE customer_id=? AND restaurant_id=?').all(req.customer.customer_id, r.id);
+  res.json({ restaurant_id: r.id, dish_ids: rows.map(x => x.dish_id) });
+});
+// Liga/desliga um favorito. dish_id precisa existir neste restaurante.
+app.post('/api/customers/favorites', authCustomer, (req, res) => {
+  const { slug, dish_id } = req.body || {};
+  const r = publicRestaurant(String(slug || ''));
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const d = db.prepare('SELECT id FROM dishes WHERE id=? AND restaurant_id=?').get(Number(dish_id), r.id);
+  if (!d) return res.status(404).json({ error: 'Prato não encontrado neste restaurante.' });
+  const exists = db.prepare('SELECT 1 FROM customer_favorites WHERE customer_id=? AND restaurant_id=? AND dish_id=?').get(req.customer.customer_id, r.id, d.id);
+  if (exists) {
+    db.prepare('DELETE FROM customer_favorites WHERE customer_id=? AND restaurant_id=? AND dish_id=?').run(req.customer.customer_id, r.id, d.id);
+    return res.json({ favorited: false });
+  }
+  db.prepare('INSERT INTO customer_favorites (customer_id, restaurant_id, dish_id) VALUES (?,?,?)').run(req.customer.customer_id, r.id, d.id);
+  res.json({ favorited: true });
+});
+// Migra os favoritos que estavam só no celular (localStorage) para a
+// conta, ao fazer login — sem apagar os que já estavam no servidor.
+app.post('/api/customers/favorites/sync', authCustomer, (req, res) => {
+  const { slug, dish_ids } = req.body || {};
+  const r = publicRestaurant(String(slug || ''));
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const ids = (Array.isArray(dish_ids) ? dish_ids : []).map(Number).filter(Boolean);
+  const valid = db.prepare(`SELECT id FROM dishes WHERE restaurant_id=? AND id IN (${ids.map(() => '?').join(',') || 'NULL'})`).all(r.id, ...ids);
+  for (const d of valid) db.prepare('INSERT OR IGNORE INTO customer_favorites (customer_id, restaurant_id, dish_id) VALUES (?,?,?)').run(req.customer.customer_id, r.id, d.id);
+  const rows = db.prepare('SELECT dish_id FROM customer_favorites WHERE customer_id=? AND restaurant_id=?').all(req.customer.customer_id, r.id);
+  res.json({ dish_ids: rows.map(x => x.dish_id) });
+});
+// Histórico do cliente NESTE restaurante: só os pedidos com o
+// customer_id dele (pedido sem login não aparece para ninguém).
+// Devolve o track_token para o cliente acompanhar o próprio pedido.
+app.get('/api/customers/orders', authCustomer, (req, res) => {
+  const r = publicRestaurant(String(req.query.r || ''));
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? AND customer_id=? ORDER BY id DESC LIMIT 50').all(r.id, req.customer.customer_id);
+  res.json({ orders: rows.map((o) => ({ id: o.id, status: o.status, type: o.type, total_cents: o.total_cents, created_at: o.created_at, track_token: o.track_token, items: JSON.parse(o.items_json || '[]') })) });
 });
 
 // ---------- restaurantes (dono) ----------
@@ -706,6 +821,16 @@ app.post('/api/public/r/:slug/visit', (req, res) => {
 app.post('/api/public/r/:slug/orders', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  // Pedido SEM login continua funcionando. Com login (token de cliente
+  // no Authorization), o pedido fica vinculado à conta — é o que alimenta
+  // o histórico do cliente. Token inválido é ignorado (vira pedido de
+  // visitante), nunca bloqueia o pedido.
+  let customerId = null;
+  const cp = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
+  if (cp && cp.kind === 'customer' && cp.customer_id) {
+    const c = db.prepare('SELECT id FROM customers WHERE id=?').get(cp.customer_id);
+    if (c) customerId = c.id;
+  }
   const { table_label, items, type, delivery } = req.body || {};
   if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'Pedido vazio.' });
   const isDelivery = r.mode === 'delivery';
@@ -736,9 +861,12 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
   // Acompanhamento é SÓ delivery: pedido de mesa nasce 'open', como
   // sempre, sem status de preparo nem histórico. Delivery nasce 'recebido'.
   const initialStatus = isDelivery ? 'recebido' : 'open';
-  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token, customer_name, customer_phone, customer_address, payment_method, utm_source, utm_medium, utm_campaign) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, initialStatus, trackToken, cust.name, cust.phone, cust.address, cust.payment, utm.source, utm.medium, utm.campaign);
+  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token, customer_name, customer_phone, customer_address, payment_method, utm_source, utm_medium, utm_campaign, customer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, initialStatus, trackToken, cust.name, cust.phone, cust.address, cust.payment, utm.source, utm.medium, utm.campaign, customerId);
   if (isDelivery) recordHistory(Number(info.lastInsertRowid), 'recebido');
+  // Cliente logado: salva o WhatsApp/endereço do pedido no perfil, para
+  // o próximo checkout já vir pré-preenchido.
+  if (customerId && isDelivery) db.prepare('UPDATE customers SET phone=?, address=? WHERE id=?').run(cust.phone, cust.address, customerId);
   res.json({ ok: true, order_id: Number(info.lastInsertRowid), total_cents: total, track_token: trackToken });
 });
 app.post('/api/public/r/:slug/call', (req, res) => {

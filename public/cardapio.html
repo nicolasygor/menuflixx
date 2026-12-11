@@ -10,6 +10,14 @@
       <span id="mesaSel" class="mesa"></span>
       <span id="deliveryBadge" class="mesa delivery-badge" hidden>🚴 Delivery</span>
     </div>
+    <!-- Conta do cliente: sem login o cardápio funciona normal; com login,
+         favoritos, endereço e histórico ficam salvos na conta. -->
+    <div class="authbar" id="authBar">
+      <button id="authBtn" class="ghost auth-btn">👤 Entrar / Criar conta</button>
+      <span id="authUser" class="auth-user" hidden></span>
+      <button id="historyBtn" class="ghost auth-btn" hidden>🧾 Meus pedidos</button>
+      <button id="logoutBtn" class="ghost auth-btn" hidden>Sair</button>
+    </div>
     <div class="app-search" id="searchWrap" hidden>
       <input id="searchInput" type="search" placeholder="Buscar lanche, combo, acompanhamento…" aria-label="Buscar no cardápio">
     </div>
@@ -83,14 +91,46 @@
   </div>
 </div>
 
+<!-- Conta do cliente: entrar / criar conta com e-mail e senha -->
+<div id="authModal" class="modal" hidden>
+  <div class="modal-card">
+    <h2 id="authTitle">Entrar na sua conta</h2>
+    <div class="row auth-tabs"><button id="tabLogin" class="chip active" type="button">Entrar</button><button id="tabSignup" class="chip" type="button">Criar conta</button></div>
+    <div id="signupNameWrap" hidden><label>Seu nome</label><input id="auName" placeholder="Ex.: Nicolas Ygor" autocomplete="name"></div>
+    <label>E-mail</label><input id="auEmail" type="email" placeholder="voce@email.com" autocomplete="email">
+    <label>Senha</label><input id="auPass" type="password" placeholder="Mínimo 6 caracteres" autocomplete="current-password">
+    <div id="signupPhoneWrap" hidden><label>WhatsApp (opcional)</label><input id="auPhone" inputmode="tel" placeholder="(41) 99747-8674" autocomplete="tel"></div>
+    <p id="authMsg" class="muted"></p>
+    <button id="authSubmit">Entrar</button>
+    <button id="authCancel" class="ghost">Voltar</button>
+  </div>
+</div>
+
+<!-- Histórico do cliente neste restaurante (só os pedidos dele) -->
+<div id="historyModal" class="modal" hidden>
+  <div class="modal-card">
+    <h2>Meus pedidos</h2>
+    <div id="historyList"></div>
+    <button id="historyClose" class="ghost">Fechar</button>
+  </div>
+</div>
+
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r'); const mesaRaw=q.get('mesa')||'01'; const mesa='Mesa '+mesaRaw.replace(/^Mesa\s*/i,'');
 let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='', searchTerm='', isAppDelivery=false, dishRatings={}, favs=new Set();
+// Conta do cliente (e-mail + senha). Sem login, o favorito fica só no
+// celular (localStorage); com login, ele vai para o servidor e aparece
+// em qualquer celular com a mesma conta.
+let customer=null, customerToken=localStorage.getItem('mf_customer_token')||'';
+function saveCustomer(token,c){customerToken=token||''; customer=c||null; if(token) localStorage.setItem('mf_customer_token',token); else localStorage.removeItem('mf_customer_token'); renderAuth();}
+function renderAuth(){const logged=!!customer; $('#authBtn').hidden=logged; const u=$('#authUser'); u.hidden=!logged; if(logged) u.textContent='Olá, '+customer.name.split(' ')[0]+' 👋'; $('#historyBtn').hidden=!logged; $('#logoutBtn').hidden=!logged;}
+async function restoreCustomer(){if(!customerToken) return; try{const d=await api('/api/customers/me',{token:customerToken}); customer=d.customer; renderAuth();}catch(e){saveCustomer('');}}
+async function loadServerFavs(){if(!customerToken) return; try{const d=await api('/api/customers/favorites?r='+encodeURIComponent(slug),{token:customerToken}); const server=new Set((d.dish_ids||[]).map(Number)); const local=[...favs].filter(id=>!server.has(id)); if(local.length){const s=await api('/api/customers/favorites/sync',{method:'POST',token:customerToken,body:{slug,dish_ids:[...favs]}}); favs=new Set((s.dish_ids||[]).map(Number));} else favs=server; saveFavs();}catch(e){/* sem rede: mantém os favoritos do celular */}}
 const favKey=()=>'mf_fav_'+slug;
 function readFavs(){try{favs=new Set(JSON.parse(localStorage.getItem(favKey())||'[]'));}catch(e){favs=new Set();}}
 function saveFavs(){try{localStorage.setItem(favKey(),JSON.stringify([...favs]));}catch(e){}}
-function toggleFav(id){if(favs.has(id)) favs.delete(id); else favs.add(id); saveFavs(); renderCats(); renderList(); updateStoryFav();}
+async function toggleFav(id){if(customerToken){try{const d=await api('/api/customers/favorites',{method:'POST',token:customerToken,body:{slug,dish_id:id}}); if(d.favorited) favs.add(id); else favs.delete(id); saveFavs(); renderCats(); renderList(); updateStoryFav(); return;}catch(e){/* cai para o modo local abaixo */}} if(favs.has(id)) favs.delete(id); else favs.add(id); saveFavs(); renderCats(); renderList(); updateStoryFav();}
 function isFav(id){return favs.has(id);}
 function ratingHtml(x){const r=dishRatings[x.id]; if(!r||!r.count) return '<p class="dish-rating"><span class="stars-empty">☆</span> <span class="rating-new">Novo</span></p>'; return `<p class="dish-rating"><span class="stars">★</span> ${String(r.avg.toFixed(1)).replace('.',',')} (${r.count})</p>`;}
 // Preço em oferta: vale o promocional quando existe (e é menor que o
@@ -144,7 +184,9 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
    }
  } else { $('#mesaSel').textContent=mesa; }
  dishes=d.dishes;
- if(isAppDelivery){readFavs(); await loadRatings();}
+ readFavs();
+ await restoreCustomer(); renderAuth();
+ if(isAppDelivery){await loadServerFavs(); await loadRatings();}
  renderCats(); renderList();}
 function renderCats(){const cats=isAppDelivery?['Todos','Favoritos',...new Set(dishes.map(x=>x.category||'Pratos'))]:catsOf();
  $('#cats').innerHTML=cats.map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${c==='Favoritos'?'♥ Favoritos':esc(c)}</button>`).join('');}
@@ -186,10 +228,12 @@ function cartTotal(){return cartItems().reduce((t,i)=>{const d=dishes.find(x=>x.
 async function sendOrder(){
  const items=cartItems(); if(!items.length) return alert('Adicione um prato primeiro.');
  if(isDelivery){openCheckout(); return;}
- await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items,utm:savedUtm()}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
+ await api('/api/public/r/'+slug+'/orders',{method:'POST',token:customerToken||undefined,body:{table_label:mesa,items,utm:savedUtm()}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
 function openCheckout(){
  $('#checkoutSummary').innerHTML=cartItems().map(i=>{const d=dishes.find(x=>x.id===i.dish_id); return `<div class="orderitem"><span>${i.qty}x ${esc(d.name)}</span><span>${BRL(effPrice(d)*i.qty)}</span></div>`;}).join('');
  $('#checkoutTotal').textContent='Total: '+BRL(cartTotal());
+ // Cliente logado: nome, WhatsApp e endereço salvos já vêm preenchidos.
+ if(customer){if(!$('#coName').value) $('#coName').value=customer.name||''; if(!$('#coPhone').value) $('#coPhone').value=customer.phone||''; if(!$('#coAddress').value) $('#coAddress').value=customer.address||'';}
  $('#coMsg').textContent=''; $('#checkoutModal').hidden=false;
 }
 function closeCheckout(){$('#checkoutModal').hidden=true;}
@@ -198,7 +242,8 @@ async function confirmDelivery(){
  if(!name||!phone||!address||!payment){$('#coMsg').textContent='Preencha nome, WhatsApp, endereço e forma de pagamento.'; return;}
  if(phone.replace(/\D/g,'').length<8){$('#coMsg').textContent='Informe um WhatsApp válido.'; return;}
  try{
-  const d=await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{items:cartItems(),delivery:{name,phone,address,payment},utm:savedUtm()}});
+  const d=await api('/api/public/r/'+slug+'/orders',{method:'POST',token:customerToken||undefined,body:{items:cartItems(),delivery:{name,phone,address,payment},utm:savedUtm()}});
+  if(customer){customer={...customer,phone,address};}
   cart={}; update(); renderList(); closeStory(); closeCheckout();
   const url='/acompanhar.html?r='+encodeURIComponent(slug)+'&pedido='+d.order_id+'&t='+encodeURIComponent(d.track_token||'');
   $('#trackText').textContent='Pedido #'+d.order_id+' recebido! Acompanhe aqui: recebido → preparando → pronto → saiu para entrega → entregue.';
@@ -223,5 +268,51 @@ document.addEventListener('keydown',e=>{if($('#storyView').hidden) return; if(e.
 let touchX=null;
 $('#storyView').addEventListener('touchstart',e=>{touchX=e.touches[0].clientX;},{passive:true});
 $('#storyView').addEventListener('touchend',e=>{if(touchX===null) return; const dx=e.changedTouches[0].clientX-touchX; touchX=null; if(dx<-50) nextStory(); else if(dx>50) prevStory();},{passive:true});
+// ---------- conta do cliente: entrar / criar conta / sair ----------
+// Cadastro e login com e-mail e senha. Sem login, tudo continua
+// funcionando (pedido de visitante, favorito só no celular).
+let authMode='login';
+function setAuthMode(m){authMode=m; $('#tabLogin').classList.toggle('active',m==='login'); $('#tabSignup').classList.toggle('active',m==='signup'); $('#authTitle').textContent=m==='signup'?'Criar sua conta':'Entrar na sua conta'; $('#signupNameWrap').hidden=m!=='signup'; $('#signupPhoneWrap').hidden=m!=='signup'; $('#authSubmit').textContent=m==='signup'?'Criar conta':'Entrar'; $('#authMsg').textContent='';}
+function openAuth(){$('#authModal').hidden=false;}
+function closeAuth(){$('#authModal').hidden=true;}
+async function submitAuth(){
+ const email=$('#auEmail').value.trim(), pass=$('#auPass').value;
+ $('#authMsg').textContent='';
+ try{
+  if(authMode==='signup'){
+   const name=$('#auName').value.trim(), phone=$('#auPhone').value.trim();
+   const d=await api('/api/customers/signup',{method:'POST',body:{name,email,password:pass,phone}});
+   saveCustomer(d.token,d.customer);
+  }else{
+   const d=await api('/api/customers/login',{method:'POST',body:{email,password:pass}});
+   saveCustomer(d.token,d.customer);
+  }
+  closeAuth();
+  // Favoritos que estavam só neste celular sobem para a conta.
+  if(isAppDelivery){await loadServerFavs(); renderCats(); renderList();}
+ }catch(e){$('#authMsg').textContent=e.message;}
+}
+function logout(){saveCustomer(''); readFavs(); renderCats(); renderList();}
+// ---------- histórico do cliente neste restaurante ----------
+const STATUS_LABEL={recebido:'Recebido',preparando:'Preparando',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue',cancelado:'Cancelado',attended:'Atendido',open:'Recebido'};
+async function openHistory(){
+ $('#historyModal').hidden=false;
+ const el=$('#historyList'); el.innerHTML='<p class="muted">Carregando…</p>';
+ try{
+  const d=await api('/api/customers/orders?r='+encodeURIComponent(slug),{token:customerToken});
+  if(!d.orders.length){el.innerHTML='<p class="muted">Você ainda não fez nenhum pedido aqui.</p>'; return;}
+  el.innerHTML=d.orders.map(o=>{const items=(o.items||[]).map(i=>i.qty+'x '+esc(i.name)).join(', ');
+   const track=o.type==='delivery'?`<br><a href="/acompanhar.html?r=${encodeURIComponent(slug)}&pedido=${o.id}&t=${encodeURIComponent(o.track_token||'')}" target="_blank">Acompanhar pedido →</a>`:'';
+   return `<div class="card" style="margin:10px 0"><b>Pedido #${o.id}</b> — ${esc(STATUS_LABEL[o.status]||o.status)}<br><span class="muted">${new Date(o.created_at+'Z').toLocaleString('pt-BR')}</span><br>${items}<br><b>${BRL(o.total_cents)}</b>${track}</div>`;}).join('');
+ }catch(e){el.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}
+}
+$('#authBtn').onclick=openAuth;
+$('#authCancel').onclick=closeAuth;
+$('#tabLogin').onclick=()=>setAuthMode('login');
+$('#tabSignup').onclick=()=>setAuthMode('signup');
+$('#authSubmit').onclick=submitAuth;
+$('#logoutBtn').onclick=logout;
+$('#historyBtn').onclick=openHistory;
+$('#historyClose').onclick=()=>{$('#historyModal').hidden=true;};
 load();
 </script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

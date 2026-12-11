@@ -282,3 +282,11 @@ body.app-delivery .offer-add{width:100%;margin-top:12px;padding:13px;font-size:1
   body.app-delivery .offer-card{flex:0 0 340px}
   body.app-delivery .offer-media{height:210px}
 }
+/* Conta do cliente (cardápio): botão no topo, abas entrar/criar conta,
+   histórico de pedidos. Vale para todos os restaurantes. */
+.authbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 4px}
+.authbar .auth-btn{flex:0 0 auto;padding:9px 14px;font-size:14px}
+.auth-user{font-weight:700;font-size:14px;color:#efe6cf}
+.auth-tabs{margin-bottom:12px}
+.auth-tabs .chip.active{background:#f97316;border-color:#f97316;color:#1a0e00}
+#historyList .card{padding:14px}
