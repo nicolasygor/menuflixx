@@ -27,6 +27,13 @@
     </div>
     <div class="catchips" id="cats"></div>
   </header>
+  <!-- Restaurante bloqueado pelo administrador: cardápio visível, mas
+       fechado/pausado e sem aceitar pedido novo (o servidor também
+       recusa com 403, não é só esconder botão). -->
+  <div id="blockedBanner" class="card" hidden style="margin:12px;text-align:center">
+    <h2>⏸️ Fechado no momento</h2>
+    <p class="muted">Este restaurante está pausado e não está aceitando pedidos novos agora. Tente de novo mais tarde.</p>
+  </div>
   <!-- Ofertas em destaque — SÓ Nobre Smash: carrossel horizontal de
        banners grandes, um ao lado do outro. Sem oferta, não aparece. -->
   <section id="offersSection" class="offers" hidden>
@@ -136,7 +143,7 @@
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r'); const mesaRaw=q.get('mesa')||'01'; const mesa='Mesa '+mesaRaw.replace(/^Mesa\s*/i,'');
-let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='', searchTerm='', isAppDelivery=false, dishRatings={}, favs=new Set();
+let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='', searchTerm='', isAppDelivery=false, dishRatings={}, favs=new Set(), isBlocked=false;
 // Conta do cliente (e-mail + senha). Sem login, o favorito fica só no
 // celular (localStorage); com login, ele vai para o servidor e aparece
 // em qualquer celular com a mesma conta.
@@ -162,7 +169,7 @@ function priceHtml(x){return isOffer(x)?`<p class="dishprice"><span class="dish-
 // geral (Todos, sem busca). Tocar no banner abre a tela do prato.
 function renderOffers(){
  const sec=$('#offersSection'); if(!sec) return;
- const offers=isAppDelivery&&activeCat==='Todos'&&!searchTerm?dishes.filter(isOffer):[];
+ const offers=!isBlocked&&isAppDelivery&&activeCat==='Todos'&&!searchTerm?dishes.filter(isOffer):[];
  if(!offers.length){sec.hidden=true; sec.querySelector('#offersTrack').innerHTML=''; return;}
  sec.hidden=false;
  sec.querySelector('#offersTrack').innerHTML=offers.map(x=>{const i=dishes.indexOf(x); const n=cart[x.id]||0;
@@ -187,10 +194,16 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
  if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;}
  $('#rname').textContent=restaurantName;
  isDelivery=d.restaurant.mode==='delivery';
+ isBlocked=!!d.restaurant.blocked;
+ if(isBlocked){
+   $('#blockedBanner').hidden=false;
+   for(const id of ['#send','#call','#bill','#callTop','#billTop']){const b=$(id); if(b) b.disabled=true;}
+   $('#send').textContent='Fechado no momento';
+ }
  if(isDelivery){
    document.body.classList.add('delivery');
    $('#mesaSel').hidden=true; $('#callbar').hidden=true; $('#call').hidden=true; $('#bill').hidden=true;
-   $('#deliveryBadge').hidden=false; $('#send').textContent='Ver pedido (0)';
+   $('#deliveryBadge').hidden=false; if(!isBlocked) $('#send').textContent='Ver pedido (0)';
    if(d.restaurant.logo_url){const l=$('#rlogo'); l.src=d.restaurant.logo_url; l.hidden=false;}
    // Experiência estilo app de delivery — SÓ para a Nobre Smash.
    // Bar do Rubinho e outros restaurantes não entram aqui.
@@ -241,13 +254,14 @@ function showStory(){const x=dishes[storyIdx]; if(!x) return;
 function closeStory(){$('#storyView').hidden=true; document.body.classList.remove('story-open'); const v=$('#storyMedia video'); if(v) v.pause();}
 function nextStory(){storyIdx=(storyIdx+1)%dishes.length; showStory();}
 function prevStory(){storyIdx=(storyIdx-1+dishes.length)%dishes.length; showStory();}
-function add(id){cart[id]=(cart[id]||0)+1; update(); renderList();}
+function add(id){if(isBlocked){alert('Este restaurante está fechado/pausado e não está aceitando pedidos novos.'); return;} cart[id]=(cart[id]||0)+1; update(); renderList();}
 function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update(); renderList();}
-function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent=isAppDelivery&&n>0?`Ver pedido (${n}) • ${BRL(cartTotal())}`:'Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
+function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent=isBlocked?'Fechado no momento':isAppDelivery&&n>0?`Ver pedido (${n}) • ${BRL(cartTotal())}`:'Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
 function cartItems(){return Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})).filter(i=>i.qty>0);}
 function savedUtm(){try{return JSON.parse(sessionStorage.getItem('mf_utm')||'{}');}catch(e){return {};}}
 function cartTotal(){return cartItems().reduce((t,i)=>{const d=dishes.find(x=>x.id===i.dish_id); return t+(d?effPrice(d)*i.qty:0);},0);}
 async function sendOrder(){
+ if(isBlocked) return alert('Este restaurante está fechado/pausado e não está aceitando pedidos novos.');
  const items=cartItems(); if(!items.length) return alert('Adicione um prato primeiro.');
  if(isDelivery){openCheckout(); return;}
  await api('/api/public/r/'+slug+'/orders',{method:'POST',token:customerToken||undefined,body:{table_label:mesa,items,utm:savedUtm()}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
@@ -272,7 +286,7 @@ async function confirmDelivery(){
   $('#trackLink').href=url; $('#trackModal').hidden=false;
  }catch(e){$('#coMsg').textContent=e.message;}
 }
-async function call(type){await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
+async function call(type){if(isBlocked) return alert('Este restaurante está fechado/pausado no momento.'); await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
 $('#searchInput').addEventListener('input',e=>{searchTerm=e.target.value.trim().toLowerCase(); renderList();});
 $('#send').onclick=sendOrder;
 $('#call').onclick=()=>call('call_waiter'); $('#bill').onclick=()=>call('bill');

@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS restaurants (
   logo_url TEXT DEFAULT '', color_primary TEXT DEFAULT '#1f6f5c',
   color_accent TEXT DEFAULT '#c4a35a', staff_pin_hash TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'mesa',
+  blocked INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS dishes (
@@ -159,6 +160,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 // Migrações leves (bancos antigos não têm estas colunas):
 for (const [table, col, def] of [
   ['restaurants', 'mode', "TEXT NOT NULL DEFAULT 'mesa'"],
+  ['restaurants', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
   ['orders', 'customer_name', 'TEXT DEFAULT \'\''],
   ['orders', 'customer_phone', 'TEXT DEFAULT \'\''],
   ['orders', 'customer_address', 'TEXT DEFAULT \'\''],
@@ -384,9 +386,22 @@ function authOwner(req, res, next) {
   if (!p || p.kind !== 'owner' || !p.user_id) return res.status(401).json({ error: 'Login necessário.' });
   // Papel vem do BANCO, não do token: conta apagada/rebaixada perde o
   // acesso na hora, mesmo com token ainda válido.
-  const u = db.prepare('SELECT id, role FROM users WHERE id=?').get(p.user_id);
+  const u = db.prepare('SELECT id, email, role FROM users WHERE id=?').get(p.user_id);
   if (!u) return res.status(401).json({ error: 'Login necessário.' });
-  req.user = { ...p, role: u.role }; next();
+  req.user = { ...p, email: u.email, role: u.role }; next();
+}
+// Admin da plataforma: login de dono + papel admin no banco. Quando
+// ADMIN_EMAIL está definido, o e-mail da conta também precisa bater —
+// as ações de admin (ver pedidos de qualquer restaurante, bloquear,
+// apagar) nunca dependem de esconder botão no navegador.
+function authAdmin(req, res, next) {
+  authOwner(req, res, () => {
+    const adminEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+    if (req.user.role !== 'admin' || (adminEmail && String(req.user.email || '').toLowerCase() !== adminEmail)) {
+      return res.status(403).json({ error: 'Só o administrador da plataforma.' });
+    }
+    next();
+  });
 }
 function authStaffOrOwner(req, res, next) {
   const p = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
@@ -416,8 +431,11 @@ function checkRestaurantAccess(req, restaurantId) {
   return false;
 }
 function publicRestaurant(slug) {
-  return db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, created_at FROM restaurants WHERE slug=?').get(slug);
+  const r = db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, blocked, created_at FROM restaurants WHERE slug=?').get(slug);
+  if (r) r.blocked = !!r.blocked;
+  return r;
 }
+const BLOCKED_ERROR = 'Este restaurante está fechado/pausado no momento e não está aceitando pedidos novos.';
 // Preço em oferta: só vale se for maior que zero E menor que o preço
 // normal — senão é ignorado (o prato não entra em oferta). O cliente
 // paga sempre o preço em oferta quando ele existe.
@@ -1139,6 +1157,7 @@ app.post('/api/public/r/:slug/visit', (req, res) => {
 app.post('/api/public/r/:slug/orders', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  if (r.blocked) return res.status(403).json({ error: BLOCKED_ERROR });
   // Anti-spam de pedido falso (cada pedido dispara push na equipe):
   // 30 pedidos em 10 min por IP neste restaurante já é muito acima do
   // uso real de uma pessoa/mesa.
@@ -1202,6 +1221,7 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
 app.post('/api/public/r/:slug/call', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  if (r.blocked) return res.status(403).json({ error: BLOCKED_ERROR });
   if (r.mode === 'delivery') return res.status(400).json({ error: 'Delivery não tem chamar garçom nem pedir a conta.' });
   if (rateGuard(req, res, 'public-call', req.params.slug, 20, 10 * 60 * 1000)) return;
   rateHit(req, 'public-call', req.params.slug);
@@ -1287,13 +1307,70 @@ app.post('/api/public/r/:slug/orders/:orderId/rate', (req, res) => {
 });
 
 // ---------- admin (Nicolas, dono da plataforma) ----------
-app.get('/api/admin/restaurants', authOwner, (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Só o administrador da plataforma.' });
-  const rows = db.prepare(`SELECT r.id, r.slug, r.name, r.created_at, u.email AS owner_email,
+// Ações de verdade, TODAS atrás de authAdmin (login de dono + papel
+// admin + ADMIN_EMAIL quando definido). Um dono comum recebe 403 em
+// qualquer uma delas, mesmo chamando a API direto.
+// Vendas = pedidos de comida (order/delivery) não cancelados; chamar
+// garçom/pedir a conta não é venda. "No mês" usa o mês UTC de
+// created_at, como os relatórios do dono.
+const ADMIN_SALE = "o.type IN ('order','delivery') AND o.status <> 'cancelado'";
+app.get('/api/admin/restaurants', authAdmin, (req, res) => {
+  const rows = db.prepare(`SELECT r.id, r.slug, r.name, r.mode, r.blocked, r.created_at, u.email AS owner_email,
     (SELECT COUNT(*) FROM dishes WHERE restaurant_id=r.id) AS dishes,
-    (SELECT COUNT(*) FROM orders WHERE restaurant_id=r.id) AS orders
+    (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id=r.id AND ${ADMIN_SALE}) AS orders_total,
+    (SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.restaurant_id=r.id AND ${ADMIN_SALE}) AS revenue_total_cents,
+    (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id=r.id AND ${ADMIN_SALE} AND strftime('%Y-%m', o.created_at) = strftime('%Y-%m','now')) AS orders_month,
+    (SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.restaurant_id=r.id AND ${ADMIN_SALE} AND strftime('%Y-%m', o.created_at) = strftime('%Y-%m','now')) AS revenue_month_cents
     FROM restaurants r JOIN users u ON u.id=r.owner_user_id ORDER BY r.id`).all();
-  res.json({ restaurants: rows });
+  res.json({ restaurants: rows.map((r) => ({ ...r, blocked: !!r.blocked, orders: r.orders_total })) });
+});
+// Pedidos de um restaurante (visão do admin). Minimização: status,
+// tipo, mesa, itens, total e data — sem telefone, endereço ou e-mail
+// do cliente, que o admin da plataforma não precisa ver aqui.
+app.get('/api/admin/restaurants/:id/orders', authAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const r = db.prepare('SELECT id, slug, name, blocked FROM restaurants WHERE id=?').get(id);
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+  const rows = db.prepare('SELECT id, type, status, table_label, items_json, total_cents, created_at, archived FROM orders WHERE restaurant_id=? ORDER BY id DESC LIMIT ?').all(id, limit);
+  res.json({
+    restaurant: { ...r, blocked: !!r.blocked },
+    orders: rows.map((o) => {
+      let items = [];
+      try { items = JSON.parse(o.items_json || '[]'); } catch { items = []; }
+      return { id: o.id, type: o.type, status: o.status, table_label: o.table_label, total_cents: o.total_cents, created_at: o.created_at, archived: !!o.archived, items: items.map((i) => ({ name: i.name, qty: i.qty })) };
+    }),
+  });
+});
+// Bloquear/desbloquear: restaurante bloqueado não aceita pedido novo
+// nem chamada (403 nas rotas públicas) e o cardápio mostra fechado/
+// pausado. Nada é apagado; desbloquear volta ao normal na hora.
+function setRestaurantBlocked(req, res, blocked) {
+  const id = Number(req.params.id);
+  const r = db.prepare('SELECT id, slug, name FROM restaurants WHERE id=?').get(id);
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  db.prepare('UPDATE restaurants SET blocked=? WHERE id=?').run(blocked ? 1 : 0, id);
+  res.json({ ok: true, restaurant: { ...r, blocked: !!blocked } });
+}
+app.post('/api/admin/restaurants/:id/block', authAdmin, (req, res) => {
+  // Sem corpo = bloquear; {blocked:false} também desbloqueia por aqui.
+  setRestaurantBlocked(req, res, !(req.body && req.body.blocked === false));
+});
+app.post('/api/admin/restaurants/:id/unblock', authAdmin, (req, res) => setRestaurantBlocked(req, res, false));
+// Apagar restaurante: confirmação forte — o corpo precisa trazer
+// confirm_name EXATAMENTE igual ao nome do restaurante. Apaga em
+// cascata pratos, mesas, pedidos, avaliações, visitas, campanhas,
+// favoritos e inscrições push daquele restaurante (ON DELETE CASCADE).
+app.delete('/api/admin/restaurants/:id', authAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const r = db.prepare('SELECT id, slug, name FROM restaurants WHERE id=?').get(id);
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const confirmName = String((req.body || {}).confirm_name || '').trim();
+  if (confirmName !== r.name) {
+    return res.status(400).json({ error: 'Confirmação incorreta: digite o nome exato do restaurante para apagar.' });
+  }
+  db.prepare('DELETE FROM restaurants WHERE id=?').run(id);
+  res.json({ ok: true, deleted: { id: r.id, slug: r.slug, name: r.name } });
 });
 
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'menuflixx' }));

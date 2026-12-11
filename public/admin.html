@@ -1,11 +1,146 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administrador — MenuFlixx</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/platform.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
-<body class="platform"><div class="wrap"><header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div><h1>Administrador da plataforma</h1></header><p class="muted">Só o dono da MenuFlixx (Nicolas) vê esta lista. Faça login com o e-mail definido em ADMIN_EMAIL.</p>
-<div id="msg" class="muted"></div><div id="list"></div><p><a href="/">← Voltar</a></p></div>
-<script src="/app.js"></script><script>
-const token=getToken('mf_token'); if(!token) location.href='/auth.html';
-// Nome do restaurante e e-mail do dono são texto de OUTRA pessoa:
-// sempre escapados antes de entrar no HTML (senão um restaurante com
-// nome malicioso roda script na tela do administrador).
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-api('/api/admin/restaurants',{token}).then(d=>{$('#list').innerHTML='<table><tr><th>Restaurante</th><th>Dono</th><th>Pratos</th><th>Pedidos</th><th>Criado</th></tr>'+d.restaurants.map(r=>`<tr><td>${esc(r.name)}<br><span class="muted">${esc(r.slug)}</span></td><td>${esc(r.owner_email)}</td><td>${Number(r.dishes)||0}</td><td>${Number(r.orders)||0}</td><td>${esc(r.created_at)}</td></tr>`).join('')+'</table>';}).catch(e=>{$('#msg').textContent=e.message;});
-</script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Administrador — MenuFlixx</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/platform.css">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0d0b09">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<style>
+  .admin-rest h2{margin:0 0 4px}
+  .admin-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
+  .admin-metric{border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:10px 12px}
+  .admin-metric b{display:block;font-size:18px}
+  .admin-metric span{font-size:13px;opacity:.75}
+  .admin-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .admin-actions button{flex:1 1 150px}
+  .admin-danger{background:#7f1d1d!important;color:#fff!important}
+  .admin-blocked{display:inline-block;padding:3px 10px;border-radius:999px;background:#7f1d1d;color:#fff;font-size:13px;font-weight:700}
+  .admin-open{display:inline-block;padding:3px 10px;border-radius:999px;background:#14532d;color:#fff;font-size:13px;font-weight:700}
+  .admin-orders{margin-top:14px}
+  .admin-order{border-top:1px solid rgba(255,255,255,.12);padding:10px 0}
+</style>
+</head>
+<body class="platform">
+<div class="wrap">
+  <header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div><h1>Administrador da plataforma</h1></header>
+  <p class="muted">Só o dono da MenuFlixx (Nicolas) vê esta área. Aqui dá para ver pedidos e vendas de cada restaurante, bloquear/desbloquear e apagar restaurante.</p>
+  <div id="msg" class="muted" role="status"></div>
+  <div id="list"></div>
+  <div id="ordersPanel"></div>
+  <p><a href="/">← Voltar</a> · <a href="/dashboard.html">Meu painel</a></p>
+</div>
+<script src="/app.js"></script>
+<script>
+const token = getToken('mf_token');
+if (!token) location.href = '/auth.html';
+// Nome do restaurante, e-mail do dono e nome de prato são texto de
+// OUTRA pessoa: sempre escapados antes de entrar no HTML (senão um
+// restaurante com nome malicioso roda script na tela do administrador).
+// Ações vão por data-id numérico + delegação de clique, nunca com
+// nome/texto dentro de onclick.
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STATUS_LABEL = {recebido:'Recebido',preparando:'Preparando',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue',cancelado:'Cancelado',attended:'Atendido',open:'Aberto'};
+let restaurants = [];
+
+function fmtDate(v) {
+  const d = new Date(String(v || '') + 'Z');
+  return isNaN(d) ? esc(v || '') : d.toLocaleString('pt-BR');
+}
+
+async function loadRestaurants() {
+  const d = await api('/api/admin/restaurants', { token });
+  restaurants = d.restaurants || [];
+  if (!restaurants.length) {
+    $('#list').innerHTML = '<div class="card"><p>Nenhum restaurante cadastrado ainda.</p></div>';
+    return;
+  }
+  $('#list').innerHTML = restaurants.map(r => `
+    <section class="card admin-rest">
+      <h2>${esc(r.name)} ${r.blocked ? '<span class="admin-blocked">Bloqueado</span>' : '<span class="admin-open">Aberto</span>'}</h2>
+      <p class="muted">${esc(r.slug)} · ${r.mode === 'delivery' ? 'Delivery' : 'Mesas'} · dono: ${esc(r.owner_email)}<br>
+      ${Number(r.dishes) || 0} prato(s) · criado em ${fmtDate(r.created_at)}</p>
+      <div class="admin-metrics">
+        <div class="admin-metric"><b>${Number(r.orders_total) || 0}</b><span>pedidos (total)</span></div>
+        <div class="admin-metric"><b>${BRL(r.revenue_total_cents || 0)}</b><span>vendas (total)</span></div>
+        <div class="admin-metric"><b>${Number(r.orders_month) || 0}</b><span>pedidos (mês)</span></div>
+        <div class="admin-metric"><b>${BRL(r.revenue_month_cents || 0)}</b><span>vendas (mês)</span></div>
+      </div>
+      <div class="admin-actions">
+        <button data-action="orders" data-id="${Number(r.id)}">Ver pedidos</button>
+        ${r.blocked
+          ? `<button class="ghost" data-action="unblock" data-id="${Number(r.id)}">Desbloquear</button>`
+          : `<button class="ghost" data-action="block" data-id="${Number(r.id)}">Bloquear</button>`}
+        <button class="admin-danger" data-action="delete" data-id="${Number(r.id)}">Apagar restaurante</button>
+      </div>
+    </section>`).join('');
+}
+
+async function showOrders(id) {
+  const panel = $('#ordersPanel');
+  panel.innerHTML = '<div class="card"><p>Carregando pedidos…</p></div>';
+  panel.scrollIntoView({ behavior: 'smooth' });
+  const d = await api('/api/admin/restaurants/' + id + '/orders', { token });
+  const orders = d.orders || [];
+  panel.innerHTML = `<section class="card admin-orders">
+    <h2>Pedidos — ${esc(d.restaurant.name)}</h2>
+    ${orders.length ? orders.map(o => {
+      const items = (o.items || []).map(i => Number(i.qty || 1) + 'x ' + esc(i.name)).join(', ');
+      return `<div class="admin-order">
+        <b>Pedido #${Number(o.id)}</b> — ${esc(STATUS_LABEL[o.status] || o.status)} · ${esc(o.table_label || '')}<br>
+        <span class="muted">${fmtDate(o.created_at)}${o.archived ? ' · arquivado' : ''}</span><br>
+        ${items ? items + '<br>' : ''}<b>${BRL(o.total_cents || 0)}</b>
+      </div>`;
+    }).join('') : '<p class="muted">Nenhum pedido ainda.</p>'}
+  </section>`;
+}
+
+async function toggleBlock(r, blocked) {
+  const verb = blocked ? 'bloquear' : 'desbloquear';
+  if (!confirm(`Tem certeza que quer ${verb} o restaurante "${r.name}"?` + (blocked ? '\n\nEle para de aceitar pedidos novos e o cardápio mostra fechado/pausado. Nada é apagado.' : ''))) return;
+  await api('/api/admin/restaurants/' + r.id + (blocked ? '/block' : '/unblock'), { method: 'POST', token, body: {} });
+  $('#msg').textContent = blocked ? `Restaurante "${r.name}" bloqueado.` : `Restaurante "${r.name}" desbloqueado.`;
+  await loadRestaurants();
+}
+
+async function deleteRestaurant(r) {
+  // Confirmação forte em duas etapas: aviso + digitar o nome exato.
+  // O servidor confere o nome de novo — não é só trava de navegador.
+  if (!confirm(`APAGAR o restaurante "${r.name}" de vez?\n\nIsso apaga cardápio, pedidos e relatórios dele. Não dá para desfazer.`)) return;
+  const typed = prompt(`Para confirmar, digite o nome exato do restaurante:\n\n${r.name}`);
+  if (typed === null) return;
+  await api('/api/admin/restaurants/' + r.id, { method: 'DELETE', token, body: { confirm_name: typed.trim() } });
+  $('#ordersPanel').innerHTML = '';
+  $('#msg').textContent = `Restaurante "${r.name}" apagado.`;
+  await loadRestaurants();
+}
+
+$('#list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const r = restaurants.find(x => Number(x.id) === Number(btn.dataset.id));
+  if (!r) return;
+  btn.disabled = true;
+  try {
+    if (btn.dataset.action === 'orders') await showOrders(r.id);
+    else if (btn.dataset.action === 'block') await toggleBlock(r, true);
+    else if (btn.dataset.action === 'unblock') await toggleBlock(r, false);
+    else if (btn.dataset.action === 'delete') await deleteRestaurant(r);
+  } catch (err) {
+    $('#msg').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+loadRestaurants().catch(e => { $('#msg').textContent = e.message; });
+</script>
+<script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script>
+</body>
+</html>
