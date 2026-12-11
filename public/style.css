@@ -223,17 +223,22 @@ body.app-delivery .menu-title h1{font-size:30px;letter-spacing:.5px}
 .app-search input{margin:0;padding:13px 18px;border-radius:99px;border:1px solid #3a3226;background:#1e1a16;color:#efe6cf;font-size:15px}
 .app-search input:focus{outline:none;border-color:#f97316;box-shadow:0 0 0 3px rgba(249,115,22,.25)}
 .app-search input::placeholder{color:#9a8f7a}
-/* cartões de prato em grade (estilo app de delivery) */
-body.app-delivery .dishlist{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;padding:10px 16px 120px}
-body.app-delivery .cat-title{grid-column:1 / -1;margin:20px 0 2px}
-body.app-delivery .dishrow{margin-bottom:0;flex-direction:column;align-items:stretch;padding:0;overflow:hidden}
-body.app-delivery .thumb{flex:none;width:100%;height:130px;border-radius:0}
-body.app-delivery .dishinfo{flex:1;padding:12px 12px 4px}
-body.app-delivery .dishinfo h3{font-size:15px}
-body.app-delivery .quickadd{align-self:flex-end;margin:0 12px 12px;width:44px;height:44px;font-size:24px}
+/* cartões de prato em grade (estilo app de delivery) — SUBSTITUÍDO pelo
+   formato de lista estilo iFood (pedido do Nicolas): linhas compactas,
+   foto pequena à direita, nome/descrição/preço à esquerda, 1 por linha. */
+body.app-delivery .dishlist{display:grid;grid-template-columns:1fr;gap:8px;padding:8px 12px 120px}
+body.app-delivery .cat-title{grid-column:1 / -1;margin:16px 0 2px}
+body.app-delivery .dishrow{position:relative;margin-bottom:0;flex-direction:row;align-items:center;gap:10px;padding:10px 12px;overflow:hidden}
+body.app-delivery .dishinfo{order:1;flex:1;min-width:0;padding:0}
+body.app-delivery .dishinfo h3{font-size:15px;margin:0 0 3px}
+body.app-delivery .dishinfo p{font-size:13px;-webkit-line-clamp:2}
+body.app-delivery .dishprice{font-size:14px !important;margin-top:4px !important}
+body.app-delivery .thumb{order:2;flex:0 0 88px;width:88px;height:88px;border-radius:10px}
+body.app-delivery .quickadd{position:absolute;right:8px;bottom:8px;z-index:2;margin:0;width:34px;height:34px;font-size:20px;box-shadow:0 2px 8px rgba(0,0,0,.45)}
 body.app-delivery #send{font-size:16px}
 @media (min-width:900px){
-  body.app-delivery .dishlist{grid-template-columns:repeat(3,1fr);padding:10px 24px 120px}
-  body.app-delivery .thumb{height:180px}
-  body.app-delivery .dishinfo h3{font-size:17px}
+  body.app-delivery .dishlist{grid-template-columns:repeat(2,1fr);gap:10px;padding:10px 24px 120px}
+  body.app-delivery .dishrow{padding:12px 14px}
+  body.app-delivery .thumb{flex-basis:96px;width:96px;height:96px}
+  body.app-delivery .dishinfo h3{font-size:15px}
 }
