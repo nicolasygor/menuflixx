@@ -163,3 +163,43 @@ body.delivery .rlogo{margin:0 auto 10px}
   .dishlist{grid-template-columns:repeat(3,1fr)}
   .cartbar{width:min(1280px,100%)}
 }
+
+/* painel da equipe: abas que cabem, estado vazio e cartões de pedido */
+body.staff .wrap{max-width:1180px}
+#orders{display:grid;gap:14px}
+body.staff .ordercard{margin:0;display:flex;flex-direction:column}
+.ordercard .ordertotal{font-size:18px}
+.order-actions{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.order-actions button{width:100%;min-height:48px;font-size:16px}
+.order-actions button.ghost{min-height:44px;font-size:15px}
+/* selo de status com cor por etapa (só delivery tem estes status) */
+.badge.status-recebido{background:#3b82f6;color:#fff}
+.badge.status-preparando{background:#f97316;color:#1a0e00}
+.badge.status-pronto{background:#22c55e;color:#062b16}
+.badge.status-saiu_para_entrega{background:#a855f7;color:#fff}
+.badge.status-entregue{background:#1f6f5c}
+.badge.status-cancelado{background:#c0392b}
+.badge.status-open{background:#1f6f5c}
+.badge.status-attended,.badge.status-atendido{background:#444}
+/* estado vazio: cartão com ícone e dica */
+.empty-state{text-align:center;padding:40px 20px;background:#1c2422;border:1px dashed #444;border-radius:16px;margin:14px 0}
+.empty-state .empty-icon{font-size:48px;line-height:1}
+.empty-state h3{margin:12px 0 4px;font-size:19px}
+.empty-state p{margin:0;color:#a8b0ad;font-size:15px}
+/* abas: no celular quebram em 2 por linha, sem cortar texto; no desktop rolam */
+@media (max-width:640px){
+  .stafftabs{flex-wrap:wrap;overflow-x:visible;padding:12px 0 4px}
+  .stafftabs .chip{flex:1 1 40%;min-width:0;text-align:center;padding:10px 8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media (min-width:641px){
+  .stafftabs{scrollbar-width:thin}
+  .stafftabs::-webkit-scrollbar{display:block;height:6px}
+  .stafftabs::-webkit-scrollbar-thumb{background:#444;border-radius:99px}
+}
+/* pedidos em grade no desktop */
+@media (min-width:900px){
+  #orders{grid-template-columns:repeat(2,1fr)}
+}
+@media (min-width:1250px){
+  #orders{grid-template-columns:repeat(3,1fr)}
+}

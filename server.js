@@ -134,6 +134,7 @@ for (const [table, col, def] of [
   ['orders', 'utm_source', 'TEXT DEFAULT \'\''],
   ['orders', 'utm_medium', 'TEXT DEFAULT \'\''],
   ['orders', 'utm_campaign', 'TEXT DEFAULT \'\''],
+  ['orders', 'archived', 'INTEGER NOT NULL DEFAULT 0'],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
@@ -284,7 +285,7 @@ function orderHistory(orderId) {
 }
 function orderWithDetails(o) {
   const rating = db.prepare('SELECT stars, comment, created_at FROM order_ratings WHERE order_id=?').get(o.id) || null;
-  return { ...o, delivery_confirmed: !!o.delivery_confirmed, rating, items: JSON.parse(o.items_json || '[]'), history: orderHistory(o.id) };
+  return { ...o, delivery_confirmed: !!o.delivery_confirmed, archived: !!o.archived, rating, items: JSON.parse(o.items_json || '[]'), history: orderHistory(o.id) };
 }
 
 // ---------- auth: dono do restaurante ----------
@@ -398,7 +399,7 @@ app.post('/api/public/r/:slug/staff-login', (req, res) => {
 function ordersHandler(req, res) {
   const id = Number(req.params.id);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso a este restaurante.' });
-  const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? ORDER BY id DESC LIMIT 100').all(id);
+  const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? AND (archived IS NULL OR archived=0) ORDER BY id DESC LIMIT 100').all(id);
   res.json({ orders: rows.map(orderWithDetails) });
 }
 app.get('/api/restaurants/:id/orders', authOwner, ordersHandler);
@@ -610,11 +611,45 @@ app.patch('/api/restaurants/:id/orders/:orderId', authOwner, (req, res) => {
 // Versão da equipe (token staff) para listar/atualizar pedidos:
 app.get('/api/staff/orders', authStaffOrOwner, (req, res) => {
   const id = Number(req.staff.restaurant_id);
-  const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? ORDER BY id DESC LIMIT 100').all(id);
+  const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? AND (archived IS NULL OR archived=0) ORDER BY id DESC LIMIT 100').all(id);
   res.json({ orders: rows.map(orderWithDetails) });
 });
 app.patch('/api/staff/orders/:orderId', authStaffOrOwner, (req, res) => {
   updateOrderStatus(req, res, Number(req.staff.restaurant_id));
+});
+// Arquivar pedido — NÃO apaga de verdade. O pedido some do painel, mas
+// continua no banco e entra no relatório de vendas/métricas do mês.
+// Só pedido já finalizado (atendido/entregue/cancelado), nunca aberto.
+// "Limpar atendidos de hoje" arquiva só os finalizados de hoje, por dia,
+// para não confundir com os de outros dias.
+const TERMINAL_STATUSES = ['entregue', 'cancelado', 'atendido', 'attended'];
+function archiveOrder(req, res, restaurantId) {
+  const orderId = Number(req.params.orderId);
+  const cur = db.prepare('SELECT id, status FROM orders WHERE id=? AND restaurant_id=?').get(orderId, restaurantId);
+  if (!cur) return res.status(404).json({ error: 'Pedido não encontrado.' });
+  if (!TERMINAL_STATUSES.includes(cur.status)) return res.status(400).json({ error: 'Só é possível arquivar pedidos já finalizados.' });
+  db.prepare('UPDATE orders SET archived=1 WHERE id=? AND restaurant_id=?').run(orderId, restaurantId);
+  res.json({ ok: true });
+}
+function archiveToday(req, res, restaurantId) {
+  const info = db.prepare("UPDATE orders SET archived=1 WHERE restaurant_id=? AND date(created_at)=date('now') AND status IN ('entregue','cancelado','atendido','attended') AND (archived IS NULL OR archived=0)").run(restaurantId);
+  res.json({ ok: true, archived: info.changes });
+}
+app.post('/api/staff/orders/:orderId/archive', authStaffOrOwner, (req, res) => {
+  archiveOrder(req, res, Number(req.staff.restaurant_id));
+});
+app.post('/api/staff/orders/archive-today', authStaffOrOwner, (req, res) => {
+  archiveToday(req, res, Number(req.staff.restaurant_id));
+});
+app.post('/api/restaurants/:id/orders/:orderId/archive', authOwner, (req, res) => {
+  const id = Number(req.params.id);
+  if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso.' });
+  archiveOrder(req, res, id);
+});
+app.post('/api/restaurants/:id/orders/archive-today', authOwner, (req, res) => {
+  const id = Number(req.params.id);
+  if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso.' });
+  archiveToday(req, res, id);
 });
 
 // ---------- público: cardápio do cliente ----------
