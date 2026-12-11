@@ -1,4 +1,17 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meu painel — MenuFlixx</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meu painel — MenuFlixx</title><link rel="stylesheet" href="/style.css"><style>
+.rep-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
+.rep-stat{background:#222c29;border:1px solid #333;border-radius:12px;padding:12px}
+.rep-stat b{display:block;font-size:22px}
+.rep-stat span{color:#a8b0ad;font-size:13px}
+.rep-bars{display:flex;align-items:flex-end;gap:6px;height:120px;padding-top:8px}
+.rep-bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:0}
+.rep-bar i{display:block;width:100%;max-width:34px;background:#c4a35a;border-radius:4px 4px 0 0}
+.rep-bar small{color:#a8b0ad;font-size:11px;margin-top:4px;white-space:nowrap}
+.rep-bar em{font-style:normal;font-size:11px}
+.rep-btns{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.rep-btns button.active{background:#c4a35a;color:#20180a}
+.rep-btns input[type=date]{width:auto}
+</style><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body><div class="wrap"><h1>Meu restaurante</h1><p class="muted">Só você vê e edita o seu restaurante. Cada restaurante tem login, cardápio e painel próprios.</p>
 <div id="msg" class="muted"></div>
 <div class="card" id="createCard"><h2>Criar meu restaurante</h2>
@@ -21,8 +34,41 @@ async function load(){const d=await api('/api/restaurants/mine',{token}); restau
  <div id="restEdit-${r.id}" hidden><h3>Editar restaurante</h3><label>Nome</label><input id="rname-${r.id}"><label>Endereço na web (slug — não pode mudar, os links já usam ele)</label><input id="rslug-${r.id}" readonly><label>Tipo — não pode mudar depois de criado</label><input id="rmode-${r.id}" readonly><label>PIN da equipe (deixe em branco para manter o PIN atual)</label><input id="rpin-${r.id}" inputmode="numeric" placeholder="Só preencha para trocar o PIN (mín. 4 dígitos)"><label>Cor principal</label><div><input type="color" id="rcp-${r.id}" oninput="syncColor(${r.id},'primary')"> <input id="rcpt-${r.id}" oninput="syncColorText(${r.id},'primary')" style="width:110px"></div><label>Cor de destaque</label><div><input type="color" id="rca-${r.id}" oninput="syncColor(${r.id},'accent')"> <input id="rcat-${r.id}" oninput="syncColorText(${r.id},'accent')" style="width:110px"></div><label>Logo (URL da imagem)</label><input id="rlogo-${r.id}" placeholder="/assets/logo-nobre-smash.png ou https://…" oninput="updateLogoPreview(${r.id})"><div><img id="rlogoPrev-${r.id}" alt="" style="max-width:160px;max-height:90px;display:none"></div><button onclick="saveRestaurant(${r.id})">Salvar alterações</button> <button class="ghost" onclick="cancelRestaurantEdit(${r.id})">Cancelar</button></div>
  <div id="dishes-${r.id}">Carregando pratos…</div>
  <h3 id="dishFormTitle-${r.id}">Adicionar prato</h3><label>Nome</label><input id="dn-${r.id}"><label>Descrição</label><input id="dd-${r.id}"><label>Preço (R$)</label><input id="dp-${r.id}" type="number" step="0.01" placeholder="36,00"><label>Categoria</label><input id="dc-${r.id}" placeholder="Ex.: Entradas, Petiscos, Pratos"><label>Foto (URL)</label><input id="dph-${r.id}" placeholder="https://…"><label>Vídeo (URL, opcional)</label><input id="dv-${r.id}" placeholder="https://…mp4">
- <button id="dishSubmit-${r.id}" onclick="saveDish(${r.id})">Adicionar prato</button> <button id="dishCancel-${r.id}" class="ghost" onclick="cancelEdit(${r.id})" hidden>Cancelar</button></div>`).join('') || '<p class="muted">Nenhum restaurante ainda.</p>';
- for(const r of d.restaurants){await loadDishes(r.id);}}
+ <button id="dishSubmit-${r.id}" onclick="saveDish(${r.id})">Adicionar prato</button> <button id="dishCancel-${r.id}" class="ghost" onclick="cancelEdit(${r.id})" hidden>Cancelar</button>
+ <div id="report-${r.id}"><h3>Relatórios</h3><p class="muted">Fluxo de clientes e vendas deste restaurante.</p>
+ <div class="rep-btns"><button data-p="today" onclick="loadReport(${r.id},'today')">Hoje</button><button data-p="7d" onclick="loadReport(${r.id},'7d')" class="active">Últimos 7 dias</button><button data-p="30d" onclick="loadReport(${r.id},'30d')">Últimos 30 dias</button><button data-p="month" onclick="loadReport(${r.id},'month')">Mês atual</button><label>De <input type="date" id="repFrom-${r.id}"></label><label>Até <input type="date" id="repTo-${r.id}"></label><button onclick="loadReportCustom(${r.id})">Aplicar</button></div>
+ <div id="reportBody-${r.id}"><p class="muted">Carregando relatório…</p></div></div></div>`).join('') || '<p class="muted">Nenhum restaurante ainda.</p>';
+ for(const r of d.restaurants){await loadDishes(r.id); loadReport(r.id,'7d');}}
+let reportPeriod={};
+function fmtDay(iso){const p=iso.split('-'); return p[2]+'/'+p[1];}
+function fmtHour(h){return String(h).padStart(2,'0')+'h';}
+async function loadReportCustom(rid){const f=document.getElementById('repFrom-'+rid).value; const t=document.getElementById('repTo-'+rid).value;
+ if(!f||!t||f>t){$('#msg').textContent='Escolha um período válido (de — até).'; return;}
+ document.querySelectorAll('#report-'+rid+' .rep-btns button[data-p]').forEach(b=>b.classList.remove('active'));
+ loadReport(rid,'custom',f,t);}
+async function loadReport(rid,period,from,to){reportPeriod[rid]=period;
+ document.querySelectorAll('#report-'+rid+' .rep-btns button[data-p]').forEach(b=>b.classList.toggle('active',b.dataset.p===period));
+ const box=document.getElementById('reportBody-'+rid); if(!box) return;
+ box.innerHTML='<p class="muted">Carregando relatório…</p>';
+ try{const q=period==='custom'?`from=${from}&to=${to}`:`period=${period}`;
+  const rep=await api(`/api/restaurants/${rid}/report?${q}`,{token});
+  const t=rep.totals; const maxDay=Math.max(1,...rep.by_day.map(x=>x.orders)); const maxHour=Math.max(1,...rep.by_hour.map(x=>x.orders));
+  const peak=rep.by_hour.length?rep.by_hour.reduce((a,b)=>b.orders>a.orders?b:a):null;
+  const dayBars=rep.by_day.map(x=>`<div class="rep-bar" title="${fmtDay(x.date)}: ${x.orders} pedido(s) — ${BRL(x.revenue_cents)}"><em>${x.orders||''}</em><i style="height:${Math.max(x.orders?6:2,Math.round(x.orders/maxDay*90))}px"></i><small>${fmtDay(x.date)}</small></div>`).join('');
+  const hourBars=rep.by_hour.map(x=>`<div class="rep-bar" title="${fmtHour(x.hour)}: ${x.orders} pedido(s)"><em>${x.orders}</em><i style="height:${Math.max(6,Math.round(x.orders/maxHour*90))}px"></i><small>${fmtHour(x.hour)}</small></div>`).join('')||'<p class="muted">Sem pedidos no período.</p>';
+  const top=rep.top_dishes.length?'<table><tr><th>Prato</th><th>Qtd.</th><th>Valor</th></tr>'+rep.top_dishes.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>${BRL(x.revenue_cents)}</td></tr>`).join('')+'</table>':'<p class="muted">Nenhum prato vendido no período.</p>';
+  const pay=rep.by_payment.length?'<table><tr><th>Pagamento</th><th>Pedidos</th><th>Valor</th></tr>'+rep.by_payment.map(x=>`<tr><td>${esc(x.payment)}</td><td>${x.orders}</td><td>${BRL(x.revenue_cents)}</td></tr>`).join('')+'</table>':'';
+  box.innerHTML=`<div class="rep-stats">
+   <div class="rep-stat"><b>${t.orders}</b><span>Pedidos</span></div>
+   <div class="rep-stat"><b>${BRL(t.revenue_cents)}</b><span>Vendido</span></div>
+   <div class="rep-stat"><b>${BRL(t.avg_ticket_cents)}</b><span>Ticket médio</span></div>
+   <div class="rep-stat"><b>${t.cancelled}</b><span>Cancelados</span></div></div>
+  <p class="muted">${fmtDay(rep.from)} a ${fmtDay(rep.to)}${t.calls||t.bills?` · Chamar garçom: ${t.calls} · Pedir a conta: ${t.bills}`:''}</p>
+  <h4>Pedidos por dia</h4><div class="rep-bars">${dayBars}</div>
+  <h4>Pratos mais vendidos</h4>${top}
+  <h4>Horários de pico${peak?` — pico às ${fmtHour(peak.hour)} (${peak.orders} pedido(s))`:''}</h4><div class="rep-bars">${hourBars}</div>
+  ${pay?'<h4>Por forma de pagamento</h4>'+pay:''}`;
+ }catch(e){box.innerHTML='<p class="muted">Não foi possível carregar o relatório: '+esc(e.message)+'</p>';}}
 async function loadDishes(rid){const dd=await api(`/api/restaurants/${rid}/dishes`,{token});
  dishesByRestaurant[rid]=dd.dishes;
  const box=document.getElementById('dishes-'+rid); if(!box) return;

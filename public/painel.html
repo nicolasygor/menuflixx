@@ -21,7 +21,15 @@ const q=new URLSearchParams(location.search); const slug=q.get('r');
 let filter='all';
 let orders=[];
 let restaurantName='';
+let restaurantMode='mesa';
 let knownOpenIds=new Set();
+// Acompanhamento de preparo é SÓ delivery. Mesa continua no modelo
+// antigo (open/atendido), sem estes status.
+const STATUS_LABEL={recebido:'Recebido',preparando:'Preparando',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue',cancelado:'Cancelado',atendido:'Atendido',attended:'Atendido',open:'Aberto'};
+const NEXT_STEP={recebido:'preparando',preparando:'pronto',pronto:'saiu_para_entrega',saiu_para_entrega:'entregue'};
+const NEXT_LABEL={preparando:'Preparando',pronto:'Pronto',saiu_para_entrega:'Saiu p/ entrega',entregue:'Entregue'};
+const isTerminal=o=>['entregue','cancelado','atendido','attended'].includes(o.status);
+const isOpen=o=>restaurantMode==='delivery'? !isTerminal(o) : o.status==='open';
 let firstLoad=true;
 let soundOn=localStorage.getItem('mf_sound')==='1';
 let audioCtx=null;
@@ -41,11 +49,11 @@ function updateSoundBtn(){$('#soundBtn').textContent=soundOn?'🔔 Som ativado':
 $('#soundBtn').onclick=()=>{soundOn=!soundOn; localStorage.setItem('mf_sound',soundOn?'1':'0'); updateSoundBtn(); if(soundOn) beep();};
 updateSoundBtn();
 document.querySelectorAll('#tabs .chip').forEach(b=>{b.onclick=()=>{filter=b.dataset.filter; document.querySelectorAll('#tabs .chip').forEach(x=>x.classList.toggle('active',x===b)); render();};});
-function visibleOrders(){if(filter==='attended') return orders.filter(o=>o.status!=='open'); if(filter==='all') return orders.filter(o=>o.status==='open'); return orders.filter(o=>o.status==='open'&&o.type===filter);}
-function sorted(list){return [...list].sort((a,b)=>{const sa=a.status==='open'?0:1,sb=b.status==='open'?0:1; if(sa!==sb) return sa-sb; return (b.created_at||'').localeCompare(a.created_at||'')||b.id-a.id;});}
+function visibleOrders(){if(filter==='attended') return orders.filter(o=>!isOpen(o)); if(filter==='all') return orders.filter(o=>isOpen(o)); return orders.filter(o=>isOpen(o)&&o.type===filter);}
+function sorted(list){return [...list].sort((a,b)=>{const sa=isOpen(a)?0:1,sb=isOpen(b)?0:1; if(sa!==sb) return sa-sb; return (b.created_at||'').localeCompare(a.created_at||'')||b.id-a.id;});}
 function render(){
- const open=orders.filter(o=>o.status==='open');
- const attended=orders.filter(o=>o.status!=='open');
+ const open=orders.filter(o=>isOpen(o));
+ const attended=orders.filter(o=>!isOpen(o));
  $('#count').textContent=open.length+' abertos';
  $('#c-all').textContent=open.length;
  $('#c-order').textContent=open.filter(o=>o.type==='order').length;
@@ -56,12 +64,18 @@ function render(){
  const byTable={}; open.filter(o=>o.type!=='delivery').forEach(o=>{byTable[o.table_label]=(byTable[o.table_label]||0)+1;});
  const delCount=open.filter(o=>o.type==='delivery').length;
  $('#tablesummary').textContent=(Object.keys(byTable).length?('Mesas com pedidos abertos: '+Object.keys(byTable).sort().map(t=>t+' ('+byTable[t]+')').join(' · ')):'')+(delCount?((Object.keys(byTable).length?' · ':'')+'Pedidos delivery abertos: '+delCount):'');
- const btn=$('#attendAll'); const vis=visibleOrders().filter(o=>o.status==='open'); btn.style.display=(filter==='attended'||!vis.length)?'none':'';
- btn.textContent='Atender todos os abertos ('+vis.length+')';
+ const btn=$('#attendAll'); const vis=visibleOrders().filter(o=>isOpen(o)); btn.style.display=(filter==='attended'||!vis.length)?'none':'';
+ btn.textContent=(restaurantMode==='delivery'?'Avançar todos os abertos (':'Atender todos os abertos (')+vis.length+')';
  const list=sorted(visibleOrders());
  $('#orders').innerHTML=list.map(o=>{const isDel=o.type==='delivery';
   const cust=isDel?`<div class="delivery-info"><b>${esc(o.customer_name||'')}</b><br>📱 ${esc(o.customer_phone||'')}<br>📍 ${esc(o.customer_address||'')}<br>💳 ${esc(PAY_LABEL[o.payment_method]||o.payment_method||'')}</div>`:'';
-  return `<div class="card ordercard ${o.status==='open'?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge ${o.status==='open'?'badge-open':'badge-done'}">${o.status==='open'?'Aberto':'Atendido'}</span></div>${cust}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${o.status==='open'?`<button onclick="attend(${o.id})">Marcar como atendido</button>`:''}</div>`;}).join('')||'<p class="muted">Nenhum item nesta aba.</p>';
+  const track=o.type==='delivery';
+  const next=track?NEXT_STEP[o.status]:null;
+  const hist=(o.history||[]).filter(h=>h.status!=='open').map(h=>(STATUS_LABEL[h.status]||h.status)+' '+fmtTime(h.created_at)).join(' · ');
+  const actions=isOpen(o)?(track
+    ?`${next?`<button onclick="advance(${o.id},'${next}')">✓ ${NEXT_LABEL[next]}</button>`:''}<button class="ghost" onclick="advance(${o.id},'cancelado')">Cancelar pedido</button>`
+    :`<button onclick="attend(${o.id})">Marcar como atendido</button>`):'';
+  return `<div class="card ordercard ${isOpen(o)?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge ${isOpen(o)?'badge-open':'badge-done'}">${esc(STATUS_LABEL[o.status]||o.status)}</span></div>${cust}${hist?`<div class="muted trackhist">${esc(hist)}</div>`:''}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${track&&o.track_token?`<a href="/acompanhar.html?r=${esc(slug)}&pedido=${o.id}&t=${esc(o.track_token)}" target="_blank">🔗 Acompanhar pedido</a>`:''}${actions}</div>`;}).join('')||'<p class="muted">Nenhum item nesta aba.</p>';
 }
 async function load(){try{const d=await api('/api/staff/orders',{token:getToken('mf_staff')});
  $('#loginCard').style.display='none'; $('#panel').style.display='block';
@@ -70,8 +84,12 @@ async function load(){try{const d=await api('/api/staff/orders',{token:getToken(
  orders=d.orders||[]; knownOpenIds=new Set(orders.filter(o=>o.status==='open').map(o=>o.id)); firstLoad=false; render();
 }catch(e){$('#loginCard').style.display='block'; $('#panel').style.display='none';}}
 async function attend(id){await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}}); load();}
-$('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>o.status==='open').map(o=>o.id); for(const id of ids){try{await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}});}catch(e){}} load();};
-async function loadLogo(){try{const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name||restaurantName; if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;} if(d.restaurant.logo_url){const l=$('#plogo'); l.src=d.restaurant.logo_url; l.hidden=false;}}catch(e){}}
+async function advance(id,status){await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status}}); load();}
+$('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>isOpen(o)).map(o=>o.id);
+ for(const id of ids){const o=orders.find(x=>x.id===id); if(!o) continue;
+  const st=(restaurantMode==='delivery'&&o.type==='delivery'&&NEXT_STEP[o.status])?NEXT_STEP[o.status]:'attended';
+  try{await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:st}});}catch(e){}} load();};
+async function loadLogo(){try{const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name||restaurantName; restaurantMode=d.restaurant.mode||'mesa'; render(); if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;} if(d.restaurant.logo_url){const l=$('#plogo'); l.src=d.restaurant.logo_url; l.hidden=false;}}catch(e){}}
 $('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setToken('mf_staff',d.token); restaurantName=d.restaurant.name; $('#title').textContent='Painel — '+d.restaurant.name; loadLogo(); load();}catch(e){$('#msg').textContent=e.message;}};
 if(getToken('mf_staff')){loadLogo(); load();}
 setInterval(()=>{if(getToken('mf_staff')) load();},4000);

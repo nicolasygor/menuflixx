@@ -78,6 +78,12 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_address TEXT DEFAULT '', payment_method TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS order_status_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY, user_id INTEGER, restaurant_id INTEGER,
   kind TEXT NOT NULL DEFAULT 'owner', created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -90,9 +96,15 @@ for (const [table, col, def] of [
   ['orders', 'customer_phone', 'TEXT DEFAULT \'\''],
   ['orders', 'customer_address', 'TEXT DEFAULT \'\''],
   ['orders', 'payment_method', 'TEXT DEFAULT \'\''],
+  ['orders', 'track_token', 'TEXT DEFAULT \'\''],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+// Pedidos antigos sem token de acompanhamento ganham um agora, para o
+// link /acompanhar.html funcionar também para eles.
+for (const o of db.prepare("SELECT id FROM orders WHERE track_token IS NULL OR track_token=''").all()) {
+  db.prepare('UPDATE orders SET track_token=? WHERE id=?').run(crypto.randomBytes(16).toString('hex'), o.id);
 }
 
 const app = express();
@@ -200,6 +212,32 @@ function publicRestaurant(slug) {
   return db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, created_at FROM restaurants WHERE slug=?').get(slug);
 }
 function dishRow(r) { return { id: r.id, restaurant_id: r.restaurant_id, name: r.name, description: r.description, price_cents: r.price_cents, photo_url: r.photo_url, video_url: r.video_url, category: r.category, active: !!r.active, sort_order: r.sort_order }; }
+
+// ---------- acompanhamento de pedido ----------
+// Status do pedido (comida/delivery/mesa):
+//   recebido → preparando → pronto → (delivery) saiu_para_entrega → entregue
+//   cancelado é terminal; atendido é o terminal legado (chamar garçom /
+//   pedir a conta, e pedidos antigos marcados como atendidos).
+// 'open' é o status antigo: normalizado para 'recebido'.
+// 'attended' é o status legado em inglês que já existe no banco
+// (pedidos de mesa e chamar garçom/conta). 'atendido' é aceito e
+// normalizado para ele.
+const ORDER_STATUSES = ['recebido', 'preparando', 'pronto', 'saiu_para_entrega', 'entregue', 'cancelado', 'attended', 'open'];
+const ORDER_TERMINAL = ['entregue', 'cancelado', 'attended'];
+function normalizeStatus(s) {
+  const v = String(s || '').trim().toLowerCase();
+  if (v === 'atendido') return 'attended';
+  return ORDER_STATUSES.includes(v) ? v : null;
+}
+function recordHistory(orderId, status) {
+  db.prepare('INSERT INTO order_status_history (order_id, status) VALUES (?,?)').run(orderId, status);
+}
+function orderHistory(orderId) {
+  return db.prepare('SELECT status, created_at FROM order_status_history WHERE order_id=? ORDER BY id').all(orderId);
+}
+function orderWithDetails(o) {
+  return { ...o, items: JSON.parse(o.items_json || '[]'), history: orderHistory(o.id) };
+}
 
 // ---------- auth: dono do restaurante ----------
 app.post('/api/auth/signup', (req, res) => {
@@ -313,26 +351,133 @@ function ordersHandler(req, res) {
   const id = Number(req.params.id);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso a este restaurante.' });
   const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? ORDER BY id DESC LIMIT 100').all(id);
-  res.json({ orders: rows.map(o => ({ ...o, items: JSON.parse(o.items_json) })) });
+  res.json({ orders: rows.map(orderWithDetails) });
 }
 app.get('/api/restaurants/:id/orders', authOwner, ordersHandler);
+
+// ---------- relatórios do dono ----------
+// GET /api/restaurants/:id/report?period=today|7d|30d|month&from=YYYY-MM-DD&to=YYYY-MM-DD
+// Autenticada (token do dono) e filtrada por restaurant_id — nunca expõe
+// dados de outro restaurante. Datas usam date(created_at); created_at é
+// gravado em UTC pelo SQLite (datetime('now')), então o "dia" do relatório
+// é o dia UTC do pedido. Pedidos de chamar garçom / pedir a conta
+// (type call_waiter/bill, total 0) não entram nas vendas; cancelados não
+// entram no faturamento, mas são contados à parte.
+app.get('/api/restaurants/:id/report', authOwner, (req, res) => {
+  const id = Number(req.params.id);
+  if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso a este restaurante.' });
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const now = new Date();
+  const period = String(req.query.period || '7d');
+  let from, to;
+  const qFrom = String(req.query.from || ''), qTo = String(req.query.to || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(qFrom) && /^\d{4}-\d{2}-\d{2}$/.test(qTo) && qFrom <= qTo) {
+    from = qFrom; to = qTo;
+  } else if (period === 'today') {
+    from = to = iso(now);
+  } else if (period === 'month') {
+    from = iso(now).slice(0, 8) + '01'; to = iso(now);
+  } else if (period === '30d') {
+    const d = new Date(now); d.setUTCDate(d.getUTCDate() - 29); from = iso(d); to = iso(now);
+  } else {
+    const d = new Date(now); d.setUTCDate(d.getUTCDate() - 6); from = iso(d); to = iso(now);
+  }
+  const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? AND date(created_at) BETWEEN ? AND ? ORDER BY id').all(id, from, to);
+  const isSale = (o) => o.type === 'order' || o.type === 'delivery';
+  const sales = rows.filter(isSale);
+  const valid = sales.filter((o) => o.status !== 'cancelado');
+  const cancelled = sales.filter((o) => o.status === 'cancelado').length;
+  const revenue = valid.reduce((a, o) => a + (o.total_cents || 0), 0);
+  // Pedidos por dia: preenche todos os dias do período, mesmo sem pedido.
+  const dayMap = {};
+  for (let d = new Date(from + 'T00:00:00Z'); d <= new Date(to + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) {
+    dayMap[iso(d)] = { date: iso(d), orders: 0, revenue_cents: 0 };
+  }
+  for (const o of valid) {
+    const day = String(o.created_at).slice(0, 10);
+    if (dayMap[day]) { dayMap[day].orders += 1; dayMap[day].revenue_cents += o.total_cents || 0; }
+  }
+  // Pratos mais vendidos (nome, quantidade, valor) — a partir de items_json.
+  const dishMap = {};
+  for (const o of valid) {
+    let items = [];
+    try { items = JSON.parse(o.items_json || '[]'); } catch { items = []; }
+    for (const it of items) {
+      const k = it.name || 'Prato';
+      dishMap[k] = dishMap[k] || { name: k, qty: 0, revenue_cents: 0 };
+      dishMap[k].qty += Number(it.qty || 1);
+      dishMap[k].revenue_cents += (Number(it.price_cents || 0) * Number(it.qty || 1));
+    }
+  }
+  const topDishes = Object.values(dishMap).sort((a, b) => b.qty - a.qty || b.revenue_cents - a.revenue_cents).slice(0, 5);
+  // Horários de pico: pedidos por hora (0–23, hora UTC do created_at).
+  const hourMap = {};
+  for (const o of valid) {
+    const h = Number(String(o.created_at).slice(11, 13));
+    hourMap[h] = (hourMap[h] || 0) + 1;
+  }
+  const byHour = Object.entries(hourMap).map(([h, orders]) => ({ hour: Number(h), orders })).sort((a, b) => a.hour - b.hour);
+  // Forma de pagamento (delivery) e pedidos por status.
+  const payMap = {};
+  for (const o of valid) {
+    const k = o.payment_method || 'Não informado';
+    payMap[k] = payMap[k] || { payment: k, orders: 0, revenue_cents: 0 };
+    payMap[k].orders += 1; payMap[k].revenue_cents += o.total_cents || 0;
+  }
+  const statusMap = {};
+  for (const o of sales) statusMap[o.status] = (statusMap[o.status] || 0) + 1;
+  res.json({
+    restaurant_id: id, from, to, period,
+    totals: {
+      orders: valid.length,
+      revenue_cents: revenue,
+      avg_ticket_cents: valid.length ? Math.round(revenue / valid.length) : 0,
+      cancelled,
+      calls: rows.filter((o) => o.type === 'call_waiter').length,
+      bills: rows.filter((o) => o.type === 'bill').length,
+    },
+    by_day: Object.values(dayMap),
+    top_dishes: topDishes,
+    by_hour: byHour,
+    by_payment: Object.values(payMap).sort((a, b) => b.orders - a.orders),
+    by_status: Object.entries(statusMap).map(([status, orders]) => ({ status, orders })),
+  });
+});
 // A equipe usa /api/staff/orders (token de PIN) — ver abaixo.
+function updateOrderStatus(req, res, restaurantId) {
+  const status = normalizeStatus(req.body && req.body.status);
+  if (!status) return res.status(400).json({ error: 'Status inválido.' });
+  const orderId = Number(req.params.orderId);
+  const cur = db.prepare('SELECT id, status, type FROM orders WHERE id=? AND restaurant_id=?').get(orderId, restaurantId);
+  if (!cur) return res.status(404).json({ error: 'Pedido não encontrado.' });
+  // Acompanhamento de preparo é SÓ para delivery. Pedidos de mesa
+  // (e chamar garçom / pedir a conta) continuam no modelo antigo:
+  // só 'open' (aberto) e 'attended' (atendido).
+  if (cur.type !== 'delivery') {
+    if (!['open', 'attended'].includes(status)) return res.status(400).json({ error: 'Pedidos de mesa só podem ser marcados como atendidos.' });
+  } else {
+    if (status === 'attended') return res.status(400).json({ error: 'Delivery usa entregue, não atendido.' });
+    if (status === 'open') status = 'recebido'; // 'open' antigo = 'recebido' no delivery
+  }
+  if (cur.status !== status) {
+    db.prepare('UPDATE orders SET status=? WHERE id=? AND restaurant_id=?').run(status, orderId, restaurantId);
+    if (cur.type === 'delivery') recordHistory(orderId, status);
+  }
+  res.json({ ok: true, status });
+}
 app.patch('/api/restaurants/:id/orders/:orderId', authOwner, (req, res) => {
   const id = Number(req.params.id);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso.' });
-  db.prepare("UPDATE orders SET status=? WHERE id=? AND restaurant_id=?").run(req.body.status || 'attended', Number(req.params.orderId), id);
-  res.json({ ok: true });
+  updateOrderStatus(req, res, id);
 });
 // Versão da equipe (token staff) para listar/atualizar pedidos:
 app.get('/api/staff/orders', authStaffOrOwner, (req, res) => {
   const id = Number(req.staff.restaurant_id);
   const rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? ORDER BY id DESC LIMIT 100').all(id);
-  res.json({ orders: rows.map(o => ({ ...o, items: JSON.parse(o.items_json) })) });
+  res.json({ orders: rows.map(orderWithDetails) });
 });
 app.patch('/api/staff/orders/:orderId', authStaffOrOwner, (req, res) => {
-  const id = Number(req.staff.restaurant_id);
-  db.prepare("UPDATE orders SET status=? WHERE id=? AND restaurant_id=?").run(req.body.status || 'attended', Number(req.params.orderId), id);
-  res.json({ ok: true });
+  updateOrderStatus(req, res, Number(req.staff.restaurant_id));
 });
 
 // ---------- público: cardápio do cliente ----------
@@ -368,9 +513,14 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
     total += d.price_cents * qty;
     norm.push({ dish_id: d.id, name: d.name, qty, price_cents: d.price_cents });
   }
-  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, customer_name, customer_phone, customer_address, payment_method) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, cust.name, cust.phone, cust.address, cust.payment);
-  res.json({ ok: true, order_id: Number(info.lastInsertRowid), total_cents: total });
+  const trackToken = crypto.randomBytes(16).toString('hex');
+  // Acompanhamento é SÓ delivery: pedido de mesa nasce 'open', como
+  // sempre, sem status de preparo nem histórico. Delivery nasce 'recebido'.
+  const initialStatus = isDelivery ? 'recebido' : 'open';
+  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token, customer_name, customer_phone, customer_address, payment_method) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(r.id, isDelivery ? 'Delivery' : (table_label || 'Mesa 01'), isDelivery ? 'delivery' : (type || 'order'), JSON.stringify(norm), total, initialStatus, trackToken, cust.name, cust.phone, cust.address, cust.payment);
+  if (isDelivery) recordHistory(Number(info.lastInsertRowid), 'recebido');
+  res.json({ ok: true, order_id: Number(info.lastInsertRowid), total_cents: total, track_token: trackToken });
 });
 app.post('/api/public/r/:slug/call', (req, res) => {
   const r = publicRestaurant(req.params.slug);
@@ -378,9 +528,30 @@ app.post('/api/public/r/:slug/call', (req, res) => {
   if (r.mode === 'delivery') return res.status(400).json({ error: 'Delivery não tem chamar garçom nem pedir a conta.' });
   const { table_label, type } = req.body || {};
   if (!['call_waiter', 'bill'].includes(type)) return res.status(400).json({ error: 'Tipo inválido.' });
-  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents) VALUES (?,?,?,?,0)')
-    .run(r.id, table_label || 'Mesa 01', type, '[]');
+  const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token) VALUES (?,?,?,?,0,?,?)')
+    .run(r.id, table_label || 'Mesa 01', type, '[]', 'open', crypto.randomBytes(16).toString('hex'));
   res.json({ ok: true, order_id: Number(info.lastInsertRowid) });
+});
+
+// ---------- acompanhamento público do pedido ----------
+// GET /api/public/r/:slug/orders/:orderId?t=<track_token>
+// Só mostra AQUELE pedido, e só com o token que veio na confirmação do
+// pedido. Sem token (ou token errado) não devolve nada do cliente —
+// assim um pedido não expõe nome, telefone e endereço de outro cliente,
+// nem pedidos de outros restaurantes.
+app.get('/api/public/r/:slug/orders/:orderId', (req, res) => {
+  const r = publicRestaurant(req.params.slug);
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const o = db.prepare('SELECT * FROM orders WHERE id=? AND restaurant_id=?').get(Number(req.params.orderId), r.id);
+  if (!o) return res.status(404).json({ error: 'Pedido não encontrado.' });
+  // Acompanhamento é SÓ delivery: pedido de mesa não tem tela de acompanhamento.
+  if (o.type !== 'delivery') return res.status(404).json({ error: 'Pedido não encontrado.' });
+  const token = String(req.query.t || '');
+  if (!o.track_token || token !== o.track_token) return res.status(403).json({ error: 'Link de acompanhamento inválido.' });
+  res.json({
+    restaurant: { name: r.name, slug: r.slug, logo_url: r.logo_url, color_primary: r.color_primary, color_accent: r.color_accent, mode: r.mode },
+    order: orderWithDetails(o),
+  });
 });
 
 // ---------- admin (Nicolas, dono da plataforma) ----------

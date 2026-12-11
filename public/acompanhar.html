@@ -1,0 +1,72 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acompanhar pedido — MenuFlixx</title><link rel="stylesheet" href="/style.css"><script>(function(){var q=new URLSearchParams(location.search);var s=q.get('r');if(s){var l=document.createElement('link');l.rel='manifest';l.href='/manifest/'+encodeURIComponent(s)+'.json';document.head.appendChild(l);}})();</script><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
+<body><div class="wrap">
+<header class="menu-header"><div class="menu-title"><img id="rlogo" class="rlogo" alt="" hidden><h1 id="rname">Acompanhar pedido</h1><span id="orderNo" class="mesa"></span></div></header>
+<div id="err" class="card" hidden><p>Não consegui abrir este pedido. O link pode estar errado ou expirado — peça um novo link no restaurante.</p><p><a href="/">← Voltar</a></p></div>
+<div id="track" hidden>
+  <div class="card">
+    <h2 id="statusTitle">Recebido</h2>
+    <p id="statusSub" class="muted"></p>
+    <div class="steps" id="steps"></div>
+    <p id="eta" class="muted"></p>
+  </div>
+  <div class="card">
+    <h3>Seu pedido</h3>
+    <div id="cust" class="delivery-info"></div>
+    <div id="items" class="orderitems"></div>
+    <div class="ordertotal" id="total"></div>
+    <p class="muted" id="created"></p>
+  </div>
+  <p><a id="backMenu" href="#">← Voltar ao cardápio</a></p>
+</div>
+</div>
+<script src="/app.js"></script><script>
+// Acompanhamento de pedido — SÓ delivery (Nobre Smash).
+// O pedido de mesa não tem esta tela: o servidor só responde para
+// pedidos delivery, e só com o token do link (?t=...).
+const q=new URLSearchParams(location.search);
+const slug=q.get('r'), orderId=q.get('pedido'), token=q.get('t');
+const STEPS=[
+ {s:'recebido',label:'Recebido',sub:'Seu pedido chegou e já está na cozinha.'},
+ {s:'preparando',label:'Preparando',sub:'A cozinha está preparando seu pedido.'},
+ {s:'pronto',label:'Pronto',sub:'Seu pedido está pronto.'},
+ {s:'saiu_para_entrega',label:'Saiu para entrega',sub:'O entregador está a caminho do seu endereço.'},
+ {s:'entregue',label:'Entregue',sub:'Pedido entregue. Bom apetite!'},
+];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fmtTime(s){if(!s) return ''; const d=new Date(String(s).replace(' ','T')+'Z'); if(!isNaN(d)) return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); return String(s).slice(11,16);}
+function histTime(hist,status){const h=(hist||[]).find(x=>x.status===status); return h?fmtTime(h.created_at):'';}
+async function load(){
+ try{
+  const d=await api('/api/public/r/'+slug+'/orders/'+orderId+'?t='+encodeURIComponent(token||''));
+  const r=d.restaurant, o=d.order;
+  $('#err').hidden=true; $('#track').hidden=false;
+  document.body.classList.add('delivery');
+  if(r.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=r.color_primary;}
+  $('#rname').textContent=r.name;
+  if(r.logo_url){const l=$('#rlogo'); l.src=r.logo_url; l.hidden=false;}
+  $('#orderNo').textContent='Pedido #'+o.id;
+  $('#backMenu').href='/cardapio.html?r='+encodeURIComponent(slug);
+  const cancelled=o.status==='cancelado';
+  const doneIdx=cancelled?-1:STEPS.findIndex(x=>x.s===(o.status==='atendido'||o.status==='attended'?'entregue':o.status));
+  const cur=cancelled?{label:'Pedido cancelado',sub:'Este pedido foi cancelado. Fale com o restaurante se tiver alguma dúvida.'}:STEPS[Math.max(doneIdx,0)];
+  $('#statusTitle').textContent=cur.label;
+  $('#statusSub').textContent=cur.sub;
+  $('#steps').innerHTML=cancelled
+    ?'<div class="step cancelled"><span class="dot">✕</span><span>Pedido cancelado</span></div>'
+    :STEPS.map((st,i)=>{
+      const cls=i<doneIdx?'done':(i===doneIdx?'active':'');
+      const t=histTime(o.history,st.s);
+      return `<div class="step ${cls}"><span class="dot">${i<doneIdx?'✓':(i+1)}</span><span>${esc(st.label)}${t?` <small>${t}</small>`:''}</span></div>`;
+    }).join('');
+  $('#eta').textContent=cancelled?'':(o.status==='entregue'?'Obrigado pela preferência!':'Atualizando sozinho a cada 5 segundos.');
+  $('#cust').innerHTML=`<b>${esc(o.customer_name||'')}</b><br>📍 ${esc(o.customer_address||'')}<br>💳 ${esc(o.payment_method||'')}`;
+  $('#items').innerHTML=(o.items||[]).map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('');
+  $('#total').textContent='Total: '+BRL(o.total_cents);
+  $('#created').textContent='Pedido feito às '+fmtTime(o.created_at);
+ }catch(e){
+  $('#track').hidden=true; $('#err').hidden=false;
+ }
+}
+load();
+setInterval(load,5000);
+</script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

@@ -117,3 +117,18 @@ a .wa-btn{display:block}
 body.delivery .menu-header{text-align:center}
 body.delivery .menu-title{display:flex;flex-direction:column;align-items:center}
 body.delivery .rlogo{margin:0 auto 10px}
+
+/* acompanhamento de pedido (só delivery) */
+.steps{display:flex;flex-direction:column;gap:10px;margin:14px 0}
+.step{display:flex;align-items:center;gap:12px;color:#9a958a}
+.step .dot{flex:0 0 30px;width:30px;height:30px;border-radius:50%;background:#2a2f2d;color:#f5f2ea;display:flex;align-items:center;justify-content:center;font-weight:800}
+.step.done{color:#f5f2ea}
+.step.done .dot{background:#1f6f5c}
+.step.active{color:#fff;font-weight:700}
+.step.active .dot{background:#f97316;color:#1a0e00}
+.step small{color:#9a958a;font-weight:400;margin-left:4px}
+.step.cancelled{color:#ff8a7a}
+.step.cancelled .dot{background:#c0392b;color:#fff}
+.trackhist{font-size:12px;margin:6px 0}
+.ordercard .row-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.ordercard .row-actions button{flex:1}

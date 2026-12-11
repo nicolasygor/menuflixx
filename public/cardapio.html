@@ -61,6 +61,16 @@
   </div>
 </div>
 
+<!-- Acompanhamento (só delivery): depois de enviar, o cliente vê o link -->
+<div id="trackModal" class="modal" hidden>
+  <div class="modal-card">
+    <h2>Pedido enviado! 🎉</h2>
+    <p id="trackText" class="muted"></p>
+    <a id="trackLink" href="#" target="_blank"><button>Acompanhar meu pedido</button></a>
+    <button id="trackClose" class="ghost">Continuar no cardápio</button>
+  </div>
+</div>
+
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r'); const mesaRaw=q.get('mesa')||'01'; const mesa='Mesa '+mesaRaw.replace(/^Mesa\s*/i,'');
@@ -124,9 +134,11 @@ async function confirmDelivery(){
  if(!name||!phone||!address||!payment){$('#coMsg').textContent='Preencha nome, WhatsApp, endereço e forma de pagamento.'; return;}
  if(phone.replace(/\D/g,'').length<8){$('#coMsg').textContent='Informe um WhatsApp válido.'; return;}
  try{
-  await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{items:cartItems(),delivery:{name,phone,address,payment}}});
+  const d=await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{items:cartItems(),delivery:{name,phone,address,payment}}});
   cart={}; update(); renderList(); closeStory(); closeCheckout();
-  alert('Pedido enviado! A Nobre Smash vai confirmar com você no WhatsApp.');
+  const url='/acompanhar.html?r='+encodeURIComponent(slug)+'&pedido='+d.order_id+'&t='+encodeURIComponent(d.track_token||'');
+  $('#trackText').textContent='Pedido #'+d.order_id+' recebido! Acompanhe aqui: recebido → preparando → pronto → saiu para entrega → entregue.';
+  $('#trackLink').href=url; $('#trackModal').hidden=false;
  }catch(e){$('#coMsg').textContent=e.message;}
 }
 async function call(type){await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
@@ -134,6 +146,7 @@ $('#send').onclick=sendOrder;
 $('#call').onclick=()=>call('call_waiter'); $('#bill').onclick=()=>call('bill');
 $('#callTop').onclick=()=>call('call_waiter'); $('#billTop').onclick=()=>call('bill');
 $('#coConfirm').onclick=confirmDelivery; $('#coCancel').onclick=closeCheckout;
+$('#trackClose').onclick=()=>{$('#trackModal').hidden=true;};
 $('#backBtn').onclick=closeStory; $('#closeBtn').onclick=closeStory;
 $('#nextBtn').onclick=nextStory; $('#prevBtn').onclick=prevStory;
 $('#incBtn').onclick=()=>add(dishes[storyIdx].id);

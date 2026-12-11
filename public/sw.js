@@ -2,7 +2,7 @@
 // Só faz cache do app shell (páginas, CSS, JS, ícones). Nunca faz cache
 // de chamadas de API (/api/*): pedidos, painel e login sempre vão à rede,
 // para nunca mostrar pedido ou cardápio desatualizado.
-const CACHE = 'menuflixx-v2';
+const CACHE = 'menuflixx-v3';
 const SHELL = [
   '/',
  '/index.html',
@@ -10,6 +10,7 @@ const SHELL = [
  '/dashboard.html',
  '/cardapio.html',
  '/painel.html',
+ '/acompanhar.html',
  '/style.css',
  '/app.js',
  '/manifest.json',
