@@ -6,8 +6,12 @@
     <div class="menu-title">
       <img id="rlogo" class="rlogo" alt="" hidden>
       <h1 id="rname">Carregando…</h1>
+      <p id="appSlogan" class="app-slogan" hidden>Smash artesanal, feito em casa</p>
       <span id="mesaSel" class="mesa"></span>
       <span id="deliveryBadge" class="mesa delivery-badge" hidden>🚴 Delivery</span>
+    </div>
+    <div class="app-search" id="searchWrap" hidden>
+      <input id="searchInput" type="search" placeholder="Buscar lanche, combo, acompanhamento…" aria-label="Buscar no cardápio">
     </div>
     <div class="callbar" id="callbar">
       <button id="callTop" class="callbtn">🔔 Chamar garçom</button>
@@ -74,10 +78,11 @@
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r'); const mesaRaw=q.get('mesa')||'01'; const mesa='Mesa '+mesaRaw.replace(/^Mesa\s*/i,'');
-let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='';
+let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='', searchTerm='', isAppDelivery=false;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const catsOf=()=>['Todos',...new Set(dishes.map(x=>x.category||'Pratos'))];
-const visible=()=>activeCat==='Todos'?dishes:dishes.filter(x=>(x.category||'Pratos')===activeCat);
+const matchesSearch=x=>!searchTerm||(x.name+' '+(x.description||'')+' '+(x.category||'')).toLowerCase().includes(searchTerm);
+const visible=()=>{const base=activeCat==='Todos'?dishes:dishes.filter(x=>(x.category||'Pratos')===activeCat); return base.filter(matchesSearch);};
 async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name;
  // Tráfego pago: guarda a origem (UTM) da visita na sessão — ela vai junto
  // com o pedido — e registra a visita para o relatório do dono.
@@ -92,6 +97,14 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
    $('#mesaSel').hidden=true; $('#callbar').hidden=true; $('#call').hidden=true; $('#bill').hidden=true;
    $('#deliveryBadge').hidden=false; $('#send').textContent='Ver pedido (0)';
    if(d.restaurant.logo_url){const l=$('#rlogo'); l.src=d.restaurant.logo_url; l.hidden=false;}
+   // Experiência estilo app de delivery — SÓ para a Nobre Smash.
+   // Bar do Rubinho e outros restaurantes não entram aqui.
+   if(slug==='nobre-smash'){
+     isAppDelivery=true;
+     document.body.classList.add('app-delivery');
+     $('#appSlogan').hidden=false;
+     $('#searchWrap').hidden=false;
+   }
  } else { $('#mesaSel').textContent=mesa; }
  dishes=d.dishes; renderCats(); renderList();}
 function renderCats(){$('#cats').innerHTML=catsOf().map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('');}
@@ -99,7 +112,7 @@ function setCat(c){activeCat=c; renderCats(); renderList(); document.getElementB
 function thumb(x){return x.photo_url?`<img src="${esc(x.photo_url)}" alt="">`:(x.video_url?`<video src="${esc(x.video_url)}" muted playsinline preload="metadata"></video>`:`<div class="thumb-empty">🍽️</div>`);}
 function renderList(){const el=$('#list'); const list=visible();
  if(!dishes.length){el.innerHTML='<p style="padding:40px 20px">Cardápio vazio.</p>'; return;}
- if(!list.length){el.innerHTML='<p style="padding:40px 20px">Nada nesta categoria.</p>'; return;}
+ if(!list.length){el.innerHTML=searchTerm?`<p style="padding:40px 20px">Nada encontrado para “${esc(searchTerm)}”. Tente outro nome ou limpe a busca.</p>`:'<p style="padding:40px 20px">Nada nesta categoria.</p>'; return;}
  el.innerHTML=catsOf().filter(c=>c!=='Todos'&&(activeCat==='Todos'||activeCat===c)).map(c=>{
   const items=list.filter(x=>(x.category||'Pratos')===c);
   if(!items.length) return '';
@@ -121,7 +134,7 @@ function nextStory(){storyIdx=(storyIdx+1)%dishes.length; showStory();}
 function prevStory(){storyIdx=(storyIdx-1+dishes.length)%dishes.length; showStory();}
 function add(id){cart[id]=(cart[id]||0)+1; update(); renderList();}
 function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update(); renderList();}
-function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent='Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
+function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent=isAppDelivery&&n>0?`Ver pedido (${n}) • ${BRL(cartTotal())}`:'Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
 function cartItems(){return Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})).filter(i=>i.qty>0);}
 function savedUtm(){try{return JSON.parse(sessionStorage.getItem('mf_utm')||'{}');}catch(e){return {};}}
 function cartTotal(){return cartItems().reduce((t,i)=>{const d=dishes.find(x=>x.id===i.dish_id); return t+(d?d.price_cents*i.qty:0);},0);}
@@ -148,6 +161,7 @@ async function confirmDelivery(){
  }catch(e){$('#coMsg').textContent=e.message;}
 }
 async function call(type){await api('/api/public/r/'+slug+'/call',{method:'POST',body:{table_label:mesa,type}}); alert(type==='call_waiter'?'Garçom chamado!':'Conta pedida! A equipe já foi avisada.');}
+$('#searchInput').addEventListener('input',e=>{searchTerm=e.target.value.trim().toLowerCase(); renderList();});
 $('#send').onclick=sendOrder;
 $('#call').onclick=()=>call('call_waiter'); $('#bill').onclick=()=>call('bill');
 $('#callTop').onclick=()=>call('call_waiter'); $('#billTop').onclick=()=>call('bill');
