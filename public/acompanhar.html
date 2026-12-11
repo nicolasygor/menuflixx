@@ -110,7 +110,12 @@ async function load(){
       const t=histTime(o.history,st.s);
       return `<div class="step ${cls}"><span class="dot">${i<doneIdx?'✓':(i+1)}</span><span>${esc(st.label)}${t?` <small>${t}</small>`:''}</span></div>`;
     }).join('');
-  $('#eta').textContent=cancelled?'':(o.status==='entregue'?'Obrigado pela preferência!':'Atualizando sozinho a cada 5 segundos.');
+  // Tempo estimado informado pela equipe ao sair para entrega (a
+  // entrega física é do parceiro): só aparece com o pedido a caminho.
+  $('#eta').textContent=cancelled?'':(o.status==='entregue'?'Obrigado pela preferência!'
+    :(o.status==='saiu_para_entrega'&&o.estimated_minutes
+      ?'⏱️ Tempo estimado de entrega: cerca de '+o.estimated_minutes+' minutos. Atualizando sozinho a cada 5 segundos.'
+      :'Atualizando sozinho a cada 5 segundos.'));
   renderRate(o);
   $('#cust').innerHTML=`<b>${esc(o.customer_name||'')}</b><br>📍 ${esc(o.customer_address||'')}<br>💳 ${esc(o.payment_method||'')}`;
   $('#items').innerHTML=(o.items||[]).map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('');

@@ -184,6 +184,10 @@ for (const [table, col, def] of [
   ['orders', 'utm_campaign', 'TEXT DEFAULT \'\''],
   ['orders', 'archived', 'INTEGER NOT NULL DEFAULT 0'],
   ['orders', 'customer_id', 'INTEGER'],
+  // Tempo estimado de entrega (minutos), informado pela equipe ao
+  // marcar 'saiu para entrega'. A entrega física é do parceiro
+  // (iFood): o MenuFlixx não calcula rota, só guarda e mostra o tempo.
+  ['orders', 'estimated_minutes', 'INTEGER'],
   ['dishes', 'promo_price_cents', 'INTEGER NOT NULL DEFAULT 0'],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
@@ -1192,7 +1196,7 @@ app.get('/api/restaurants/:id/report', authOwner, (req, res) => {
 });
 // A equipe usa /api/staff/orders (token de PIN) — ver abaixo.
 function updateOrderStatus(req, res, restaurantId) {
-  const status = normalizeStatus(req.body && req.body.status);
+  let status = normalizeStatus(req.body && req.body.status);
   if (!status) return res.status(400).json({ error: 'Status inválido.' });
   const orderId = Number(req.params.orderId);
   const cur = db.prepare('SELECT id, status, type FROM orders WHERE id=? AND restaurant_id=?').get(orderId, restaurantId);
@@ -1206,11 +1210,30 @@ function updateOrderStatus(req, res, restaurantId) {
     if (status === 'attended') return res.status(400).json({ error: 'Delivery usa entregue, não atendido.' });
     if (status === 'open') status = 'recebido'; // 'open' antigo = 'recebido' no delivery
   }
+  // Tempo estimado de entrega: só faz sentido no delivery a caminho.
+  // A equipe informa (a entrega física é do parceiro, ex.: iFood) ao
+  // avançar para 'saiu_para_entrega' — e pode corrigir depois, com o
+  // pedido já a caminho, mandando o mesmo status com outro tempo.
+  // Sem o campo, o tempo guardado não muda (pedidos antigos ficam sem).
+  let estimatedMinutes = null;
+  if (req.body && req.body.estimated_minutes !== undefined && req.body.estimated_minutes !== null && req.body.estimated_minutes !== '') {
+    if (cur.type !== 'delivery' || status !== 'saiu_para_entrega') {
+      return res.status(400).json({ error: 'O tempo estimado só pode ser informado quando o pedido sai para entrega.' });
+    }
+    estimatedMinutes = Number(req.body.estimated_minutes);
+    if (!Number.isInteger(estimatedMinutes) || estimatedMinutes < 1 || estimatedMinutes > 240) {
+      return res.status(400).json({ error: 'Informe o tempo estimado em minutos (de 1 a 240).' });
+    }
+  }
   if (cur.status !== status) {
     db.prepare('UPDATE orders SET status=? WHERE id=? AND restaurant_id=?').run(status, orderId, restaurantId);
     if (cur.type === 'delivery') recordHistory(orderId, status);
   }
-  res.json({ ok: true, status });
+  if (estimatedMinutes !== null) {
+    db.prepare('UPDATE orders SET estimated_minutes=? WHERE id=? AND restaurant_id=?').run(estimatedMinutes, orderId, restaurantId);
+  }
+  const saved = db.prepare('SELECT estimated_minutes FROM orders WHERE id=? AND restaurant_id=?').get(orderId, restaurantId);
+  res.json({ ok: true, status, estimated_minutes: saved ? saved.estimated_minutes : null });
 }
 app.patch('/api/restaurants/:id/orders/:orderId', authOwner, (req, res) => {
   const id = Number(req.params.id);
@@ -1459,6 +1482,7 @@ app.get('/api/public/r/:slug/orders/:orderId', (req, res) => {
     created_at: full.created_at, customer_name: full.customer_name,
     customer_address: full.customer_address, payment_method: full.payment_method,
     delivery_confirmed: full.delivery_confirmed, rating: full.rating,
+    estimated_minutes: full.estimated_minutes || null,
     items: full.items, history: full.history,
   };
   res.json({

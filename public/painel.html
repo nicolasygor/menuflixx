@@ -63,6 +63,38 @@ function waLink(o){
  const msg='Olá '+o.customer_name+'! Aqui é da '+restaurantName+'. Confirmando seu pedido de '+BRL(o.total_cents)+': '+items+'. Endereço: '+o.customer_address+'. Pagamento: '+(PAY_LABEL[o.payment_method]||o.payment_method||'')+'. Obrigado!';
  return 'https://wa.me/'+digits+'?text='+encodeURIComponent(msg);
 }
+// Tempo estimado de entrega: a equipe informa ao marcar "Saiu p/
+// entrega" (a entrega física é do parceiro, ex.: iFood — o MenuFlixx
+// não calcula rota). A escolha fica guardada aqui por pedido para o
+// painel, que se redesenha a cada 4 segundos, não apagar o que a
+// equipe acabou de tocar/digitar.
+const ETA_OPTIONS=[20,30,40,50];
+const etaChoice={}; // pedido -> minutos do botão escolhido
+const etaCustom={}; // pedido -> texto digitado em "Outro"
+function etaFor(o){
+ const custom=String(etaCustom[o.id]||'').trim();
+ if(custom) return Number(custom);
+ if(etaChoice[o.id]) return etaChoice[o.id];
+ return o.estimated_minutes||30;
+}
+function setEta(id,min){etaChoice[id]=min; etaCustom[id]=''; render();}
+function etaCustomInput(id,val){etaCustom[id]=val;}
+function etaBoxHtml(o){
+ const cur=etaFor(o); const hasCustom=!!String(etaCustom[o.id]||'').trim();
+ const label=o.status==='saiu_para_entrega'
+  ?('⏱️ Tempo estimado: '+(o.estimated_minutes?('cerca de '+o.estimated_minutes+' min'):'não informado')+' — corrigir se precisar:')
+  :'⏱️ Tempo estimado de entrega:';
+ return `<div class="eta-box"><div class="eta-label">${label}</div><div class="eta-chips">${ETA_OPTIONS.map(m=>`<button type="button" class="chip${!hasCustom&&cur===m?' active':''}" onclick="setEta(${o.id},${m})">${m} min</button>`).join('')}<input class="eta-input" data-eta-for="${o.id}" type="number" min="1" max="240" inputmode="numeric" placeholder="Outro" value="${esc(etaCustom[o.id]||'')}" oninput="etaCustomInput(${o.id},this.value)"></div>${o.status==='saiu_para_entrega'?`<button class="ghost eta-save" onclick="advance(${o.id},'saiu_para_entrega')">Salvar tempo estimado</button>`:''}</div>`;
+}
+// Aviso "saiu para entrega" no WhatsApp do cliente: mensagem pronta,
+// um toque da equipe abre o WhatsApp e envia. NÃO é envio automático.
+function waOutLink(o){
+ const digits=String(o.customer_phone||'').replace(/\D/g,'');
+ const track=location.origin+'/acompanhar.html?r='+encodeURIComponent(slug||'')+'&pedido='+o.id+'&t='+encodeURIComponent(o.track_token||'');
+ const tempo=o.estimated_minutes?(' Deve chegar em cerca de '+o.estimated_minutes+' minutos.'):'';
+ const msg='Olá '+o.customer_name+'! Aqui é da '+restaurantName+'. Seu pedido #'+o.id+' saiu para entrega e está a caminho.'+tempo+' Acompanhe aqui: '+track;
+ return 'https://wa.me/'+digits+'?text='+encodeURIComponent(msg);
+}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function fmtTime(s){if(!s) return ''; const d=new Date(String(s).replace(' ','T')+'Z'); if(!isNaN(d)) return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); return String(s).slice(11,16);}
 function beep(){if(!soundOn) return; try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); const t=audioCtx.currentTime; [[880,0],[1174,0.18]].forEach(([f,off])=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain(); o.frequency.value=f; o.connect(g); g.connect(audioCtx.destination); g.gain.setValueAtTime(0.0001,t+off); g.gain.exponentialRampToValueAtTime(0.25,t+off+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+off+0.16); o.start(t+off); o.stop(t+off+0.18);});}catch(e){}}
@@ -129,6 +161,9 @@ const EMPTY_STATE={
 function emptyHtml(){const e=EMPTY_STATE[filter]||EMPTY_STATE.all; return `<div class="empty-state"><div class="empty-icon">${e[0]}</div><h3>${e[1]}</h3><p>${e[2]}</p></div>`;}
 function sorted(list){return [...list].sort((a,b)=>{const sa=isOpen(a)?0:1,sb=isOpen(b)?0:1; if(sa!==sb) return sa-sb; return (b.created_at||'').localeCompare(a.created_at||'')||b.id-a.id;});}
 function render(){
+ const ae=document.activeElement;
+ const etaFocusId=ae&&ae.dataset?ae.dataset.etaFor:null;
+ const etaSel=etaFocusId&&typeof ae.selectionStart==='number'?ae.selectionStart:null;
  applyModeTabs();
  const open=orders.filter(o=>isOpen(o));
  const attended=orders.filter(o=>!isOpen(o));
@@ -163,11 +198,15 @@ function render(){
       ?`<div class="rate-note">⭐ ${'★'.repeat(o.rating.stars)}${'☆'.repeat(5-o.rating.stars)} (${o.rating.stars}/5)${o.rating.comment?` — “${esc(o.rating.comment)}”`:''}</div>`
       :`<div class="muted rate-note">${o.delivery_confirmed?'✅ Entrega confirmada pelo cliente — aguardando avaliação.':'⏳ Entregue — aguardando confirmação do cliente.'}</div>`)
     :'';
+  const etaHtml=isDel&&(o.status==='pronto'||o.status==='saiu_para_entrega')?etaBoxHtml(o):'';
+  const waOut=isDel&&o.status==='saiu_para_entrega'&&o.customer_phone?`<a href="${waOutLink(o)}" target="_blank" rel="noopener"><button class="wa-btn">🛵 Avisar no WhatsApp${o.estimated_minutes?' ('+o.estimated_minutes+' min)':''}</button></a>`:'';
+  const nextLabel=next==='saiu_para_entrega'&&Number.isInteger(etaFor(o))?NEXT_LABEL[next]+' ('+etaFor(o)+' min)':(next?NEXT_LABEL[next]:'');
   const actions=isOpen(o)?(track
-    ?`${next?`<button onclick="advance(${o.id},'${next}')">✓ ${NEXT_LABEL[next]}</button>`:''}<button class="ghost" onclick="advance(${o.id},'cancelado')">Cancelar pedido</button>`
+    ?`${next?`<button onclick="advance(${o.id},'${next}')">✓ ${nextLabel}</button>`:''}<button class="ghost" onclick="advance(${o.id},'cancelado')">Cancelar pedido</button>`
     :`<button onclick="attend(${o.id})">Marcar como atendido</button>`)
     :`<button class="ghost" onclick="archiveOrder(${o.id})">📁 Arquivar</button>`;
-  return `<div class="card ordercard ${isOpen(o)?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge status-badge status-${esc(o.status)} ${isOpen(o)?'badge-open':'badge-done'}">${esc(STATUS_LABEL[o.status]||o.status)}</span></div>${cust}${hist?`<div class="muted trackhist">${esc(hist)}</div>`:''}${rateNote}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${track&&o.track_token?`<a href="/acompanhar.html?r=${esc(slug)}&pedido=${o.id}&t=${esc(o.track_token)}" target="_blank">🔗 Acompanhar pedido</a>`:''}${actions?`<div class="order-actions">${actions}</div>`:''}</div>`;}).join('')||emptyHtml();
+  return `<div class="card ordercard ${isOpen(o)?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge status-badge status-${esc(o.status)} ${isOpen(o)?'badge-open':'badge-done'}">${esc(STATUS_LABEL[o.status]||o.status)}</span></div>${cust}${hist?`<div class="muted trackhist">${esc(hist)}</div>`:''}${rateNote}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${etaHtml}${waOut}${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${track&&o.track_token?`<a href="/acompanhar.html?r=${esc(slug)}&pedido=${o.id}&t=${esc(o.track_token)}" target="_blank">🔗 Acompanhar pedido</a>`:''}${actions?`<div class="order-actions">${actions}</div>`:''}</div>`;}).join('')||emptyHtml();
+ if(etaFocusId){const el=document.querySelector('[data-eta-for="'+etaFocusId+'"]'); if(el){el.focus(); if(etaSel!==null){try{el.setSelectionRange(etaSel,etaSel);}catch(e){}}}}
 }
 async function load(){try{const d=await api('/api/staff/orders',{token:staffToken()});
  $('#loginCard').style.display='none'; $('#panel').style.display='block';
@@ -176,7 +215,17 @@ async function load(){try{const d=await api('/api/staff/orders',{token:staffToke
  orders=d.orders||[]; knownOpenIds=new Set(orders.filter(o=>o.status==='open').map(o=>o.id)); firstLoad=false; render();
 }catch(e){if(e.status===401) setStaffToken(null); $('#loginCard').style.display='block'; $('#panel').style.display='none'; if(e.status&&e.status!==401) $('#msg').textContent='Não consegui carregar agora. Você continua logado neste painel — tente de novo em instantes.';}}
 async function attend(id){await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body:{status:'attended'}}); load();}
-async function advance(id,status){await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body:{status}}); load();}
+async function advance(id,status){
+ const body={status};
+ if(status==='saiu_para_entrega'){
+  const o=orders.find(x=>x.id===id);
+  const eta=o?etaFor(o):NaN;
+  if(!Number.isInteger(eta)||eta<1||eta>240){alert('Informe o tempo estimado de entrega em minutos (de 1 a 240).'); return;}
+  body.estimated_minutes=eta;
+ }
+ try{await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body});}catch(e){alert(e.message); return;}
+ load();
+}
 // Arquivar pedido já finalizado (atendido/entregue/cancelado), com
 // confirmação. Não apaga de verdade: o pedido some do painel, mas
 // continua no banco e no relatório do mês. Pedido aberto nunca mostra
@@ -204,9 +253,15 @@ async function archiveOrder(id){if(!(await askConfirm('Arquivar este pedido? Ele
 // "Limpar atendidos de hoje": arquiva só os finalizados de hoje.
 $('#clearAttended').onclick=async()=>{const today=new Date().toISOString().slice(0,10); const n=orders.filter(o=>!isOpen(o)&&String(o.created_at||'').slice(0,10)===today).length; if(!n)return; if(!(await askConfirm('Arquivar os '+n+' pedidos atendidos de hoje? Eles somem do painel, mas continuam no relatório do mês.')))return; try{await api('/api/staff/orders/archive-today',{method:'POST',token:staffToken()}); load();}catch(e){alert(e.message);}};
 $('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>isOpen(o)).map(o=>o.id);
+ let skippedOut=0;
  for(const id of ids){const o=orders.find(x=>x.id===id); if(!o) continue;
   const st=(restaurantMode==='delivery'&&o.type==='delivery'&&NEXT_STEP[o.status])?NEXT_STEP[o.status]:'attended';
-  try{await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body:{status:st}});}catch(e){}} load();};
+  // "Saiu para entrega" pede o tempo estimado: não avança em lote,
+  // para a equipe informar o tempo e avisar o cliente um a um.
+  if(st==='saiu_para_entrega'){skippedOut++; continue;}
+  try{await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body:{status:st}});}catch(e){}}
+ await load();
+ if(skippedOut) alert(skippedOut+' pedido(s) pronto(s) não avançaram: marque "Saiu p/ entrega" um a um para informar o tempo estimado e avisar o cliente no WhatsApp.');};
 async function loadLogo(){try{const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name||restaurantName; restaurantMode=d.restaurant.mode||'mesa'; render(); if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;} if(d.restaurant.logo_url){const l=$('#plogo'); l.src=d.restaurant.logo_url; l.hidden=false;}}catch(e){}}
 $('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setStaffToken(d.token); restaurantName=d.restaurant.name; $('#title').textContent='Painel — '+d.restaurant.name; loadLogo(); load();}catch(e){$('#msg').textContent=e.message;}};
 // Ao abrir (ou voltar) ao painel: se há sessão válida DESTE

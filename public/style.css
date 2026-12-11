@@ -110,6 +110,13 @@ body.delivery .story-info .price{color:#f97316}
 .badge.type-delivery{background:#f97316;color:#1a0e00}
 .delivery-info{background:#241f18;border:1px solid #3a3226;border-radius:10px;padding:12px;margin-bottom:10px;font-size:15px;line-height:1.6}
 .wa-btn{background:#25d366;color:#062b16;margin-bottom:10px;width:100%}
+/* painel: tempo estimado ao sair para entrega */
+.eta-box{background:#241f18;border:1px solid #3a3226;border-radius:10px;padding:12px;margin:10px 0}
+.eta-label{font-size:14px;margin-bottom:8px}
+.eta-chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.eta-chips .chip{min-height:44px}
+.eta-input{width:84px;min-height:44px;border-radius:99px;padding:8px 12px;background:#141a18;color:#f5f2ea;border:1px solid #444;font-size:14px;box-sizing:border-box}
+.eta-save{width:100%;min-height:44px;margin-top:10px}
 a .wa-btn{display:block}
 /* esconder de verdade: o display:flex do .callbar anulava o hidden no delivery */
 [hidden]{display:none !important}
