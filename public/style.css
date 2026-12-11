@@ -290,3 +290,37 @@ body.app-delivery .offer-add{width:100%;margin-top:12px;padding:13px;font-size:1
 .auth-tabs{margin-bottom:12px}
 .auth-tabs .chip.active{background:#f97316;border-color:#f97316;color:#1a0e00}
 #historyList .card{padding:14px}
+
+/* Conta do cliente: modal Entrar / Criar conta mais bonito.
+   Visual apenas — textos de erro/sucesso, login, cadastro, favoritos,
+   checkout e histórico não mudam. A cor de destaque segue o tema do
+   restaurante: dourado no padrão, laranja na Nobre Smash (body.delivery). */
+.auth-card{position:relative;border-radius:24px 24px 0 0;padding:28px 22px 22px;border:1px solid #3a3a3a;box-shadow:0 24px 64px rgba(0,0,0,.6)}
+.auth-close{position:absolute !important;top:14px;right:14px;width:auto !important;min-width:0;margin:0 !important;padding:8px 12px;border-radius:50%;font-size:14px;line-height:1}
+.auth-head{text-align:center;margin-bottom:20px}
+.auth-logo{display:block;max-width:120px;max-height:70px;object-fit:contain;border-radius:12px;margin:0 auto 10px}
+.auth-avatar{width:64px;height:64px;margin:0 auto 12px;border-radius:50%;background:linear-gradient(135deg,#c4a35a,#8a6d2f);display:flex;align-items:center;justify-content:center;font-size:30px;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+body.delivery .auth-avatar{background:linear-gradient(135deg,#f97316,#b45309)}
+.auth-head h2{margin:0;font-size:22px}
+.auth-sub{margin:6px 0 0;color:#a8b0ad;font-size:14px;line-height:1.45}
+.auth-tabs{display:flex;gap:4px;background:#0f1413;border:1px solid #2c2c2c;border-radius:99px;padding:4px;margin-bottom:20px}
+.auth-tab{flex:1;background:transparent;border:0;border-radius:99px;padding:11px 8px;font-size:15px;font-weight:700;color:#a8b0ad;cursor:pointer}
+.auth-tab.active{background:#c4a35a;color:#20180a;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+body.delivery .auth-tab.active{background:#f97316;color:#1a0e00}
+.auth-field{margin-bottom:4px}
+.auth-field label{display:block;font-size:13px;font-weight:700;color:#d8d2c4;margin-bottom:2px}
+.auth-field input{width:100%;margin:4px 0 14px;padding:13px 14px;border-radius:12px;border:1px solid #444;background:#141b19;color:#fff;font-size:15px}
+.auth-field input:focus{outline:none;border-color:#c4a35a;box-shadow:0 0 0 3px rgba(196,163,90,.25)}
+body.delivery .auth-field input:focus{border-color:#f97316;box-shadow:0 0 0 3px rgba(249,115,22,.25)}
+.auth-forgot{display:block;width:auto;margin:-6px 0 14px auto;padding:0;background:none;border:0;color:#e8c87a;font-size:13px;font-weight:700;cursor:pointer}
+body.delivery .auth-forgot{color:#f97316}
+.auth-msg{min-height:20px;text-align:center;font-size:14px;margin:0 0 8px}
+.auth-submit{width:100%;padding:15px;font-size:16px;border-radius:14px;background:#c4a35a;color:#20180a;box-shadow:0 6px 18px rgba(196,163,90,.3)}
+.auth-submit:active{transform:scale(.98)}
+body.delivery .auth-submit{background:#f97316;color:#1a0e00;box-shadow:0 6px 18px rgba(249,115,22,.35)}
+.auth-cancel{width:100%;border-radius:14px;padding:13px}
+.authbar .auth-btn{border-radius:99px}
+@media (min-width:900px){
+  .auth-modal{align-items:center;padding:20px}
+  .auth-card{border-radius:24px;max-width:420px}
+}

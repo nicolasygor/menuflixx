@@ -92,17 +92,24 @@
 </div>
 
 <!-- Conta do cliente: entrar / criar conta com e-mail e senha -->
-<div id="authModal" class="modal" hidden>
-  <div class="modal-card">
-    <h2 id="authTitle">Entrar na sua conta</h2>
-    <div class="row auth-tabs"><button id="tabLogin" class="chip active" type="button">Entrar</button><button id="tabSignup" class="chip" type="button">Criar conta</button></div>
-    <div id="signupNameWrap" hidden><label>Seu nome</label><input id="auName" placeholder="Ex.: Nicolas Ygor" autocomplete="name"></div>
-    <label>E-mail</label><input id="auEmail" type="email" placeholder="voce@email.com" autocomplete="email">
-    <label>Senha</label><input id="auPass" type="password" placeholder="Mínimo 6 caracteres" autocomplete="current-password">
-    <div id="signupPhoneWrap" hidden><label>WhatsApp (opcional)</label><input id="auPhone" inputmode="tel" placeholder="(41) 99747-8674" autocomplete="tel"></div>
-    <p id="authMsg" class="muted"></p>
-    <button id="authSubmit">Entrar</button>
-    <button id="authCancel" class="ghost">Voltar</button>
+<div id="authModal" class="modal auth-modal" hidden>
+  <div class="modal-card auth-card">
+    <button id="authClose" class="ghost auth-close" type="button" aria-label="Fechar">✕</button>
+    <div class="auth-head">
+      <img id="authLogo" class="auth-logo" alt="" hidden>
+      <div id="authAvatar" class="auth-avatar">👤</div>
+      <h2 id="authTitle">Entrar na sua conta</h2>
+      <p id="authSub" class="auth-sub">Bem-vindo de volta! Entre para ver seus favoritos e pedidos.</p>
+    </div>
+    <div class="auth-tabs" role="tablist"><button id="tabLogin" class="auth-tab active" type="button">Entrar</button><button id="tabSignup" class="auth-tab" type="button">Criar conta</button></div>
+    <div class="auth-field" id="signupNameWrap" hidden><label for="auName">Seu nome</label><input id="auName" placeholder="Ex.: Nicolas Ygor" autocomplete="name"></div>
+    <div class="auth-field"><label for="auEmail">E-mail</label><input id="auEmail" type="email" placeholder="voce@email.com" autocomplete="email"></div>
+    <div class="auth-field"><label for="auPass">Senha</label><input id="auPass" type="password" placeholder="Mínimo 6 caracteres" autocomplete="current-password"></div>
+    <button id="authForgot" class="auth-forgot" type="button">Esqueci minha senha</button>
+    <div class="auth-field" id="signupPhoneWrap" hidden><label for="auPhone">WhatsApp (opcional)</label><input id="auPhone" inputmode="tel" placeholder="(41) 99747-8674" autocomplete="tel"></div>
+    <p id="authMsg" class="muted auth-msg"></p>
+    <button id="authSubmit" class="auth-submit">Entrar</button>
+    <button id="authCancel" class="ghost auth-cancel">Voltar</button>
   </div>
 </div>
 
@@ -272,8 +279,8 @@ $('#storyView').addEventListener('touchend',e=>{if(touchX===null) return; const 
 // Cadastro e login com e-mail e senha. Sem login, tudo continua
 // funcionando (pedido de visitante, favorito só no celular).
 let authMode='login';
-function setAuthMode(m){authMode=m; $('#tabLogin').classList.toggle('active',m==='login'); $('#tabSignup').classList.toggle('active',m==='signup'); $('#authTitle').textContent=m==='signup'?'Criar sua conta':'Entrar na sua conta'; $('#signupNameWrap').hidden=m!=='signup'; $('#signupPhoneWrap').hidden=m!=='signup'; $('#authSubmit').textContent=m==='signup'?'Criar conta':'Entrar'; $('#authMsg').textContent='';}
-function openAuth(){$('#authModal').hidden=false;}
+function setAuthMode(m){authMode=m; $('#tabLogin').classList.toggle('active',m==='login'); $('#tabSignup').classList.toggle('active',m==='signup'); $('#authTitle').textContent=m==='signup'?'Criar sua conta':'Entrar na sua conta'; $('#authSub').textContent=m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Bem-vindo de volta! Entre para ver seus favoritos e pedidos.'; $('#authForgot').hidden=m!=='login'; $('#signupNameWrap').hidden=m!=='signup'; $('#signupPhoneWrap').hidden=m!=='signup'; $('#authSubmit').textContent=m==='signup'?'Criar conta':'Entrar'; $('#authMsg').textContent='';}
+function openAuth(){const l=$('#rlogo'), logo=$('#authLogo'); if(l && l.src && !l.hidden){logo.src=l.src; logo.hidden=false; $('#authAvatar').hidden=true;} else {logo.hidden=true; $('#authAvatar').hidden=false;} $('#authModal').hidden=false;}
 function closeAuth(){$('#authModal').hidden=true;}
 async function submitAuth(){
  const email=$('#auEmail').value.trim(), pass=$('#auPass').value;
@@ -307,6 +314,8 @@ async function openHistory(){
  }catch(e){el.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}
 }
 $('#authBtn').onclick=openAuth;
+$('#authClose').onclick=closeAuth;
+$('#authForgot').onclick=()=>{$('#authMsg').textContent='Recuperação de senha ainda não está disponível. Se esqueceu a senha, fale com o restaurante.';};
 $('#authCancel').onclick=closeAuth;
 $('#tabLogin').onclick=()=>setAuthMode('login');
 $('#tabSignup').onclick=()=>setAuthMode('signup');
