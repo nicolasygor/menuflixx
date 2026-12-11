@@ -38,9 +38,17 @@
 .theme-preview .tp-dish p{margin:3px 0;color:color-mix(in srgb,var(--tp-text,#f5f2ea) 68%,var(--tp-bg,#0f1413));font-size:13px}
 .theme-preview .tp-price{color:var(--tp-accent,#c4a35a);font-weight:800}
 .theme-preview .tp-btn{width:100%;margin-top:14px;background:var(--tp-accent,#c4a35a);color:var(--tp-accent-text,#20180a);pointer-events:none}
+.admin-section{border:1px solid rgba(201,164,92,.55);background:linear-gradient(180deg,rgba(201,164,92,.14),rgba(201,164,92,.04))}
+.admin-section h2{margin-top:0}
+.admin-rest-row{border-top:1px solid rgba(255,255,255,.12);padding:12px 0}
+.admin-rest-row:first-of-type{border-top:0}
+.admin-rest-row h3{margin:0 0 4px}
+.admin-blocked{display:inline-block;padding:3px 10px;border-radius:999px;background:#7f1d1d;color:#fff;font-size:13px;font-weight:700}
+.admin-open{display:inline-block;padding:3px 10px;border-radius:999px;background:#14532d;color:#fff;font-size:13px;font-weight:700}
 </style><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body class="platform"><div class="wrap"><header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div><h1>Meu restaurante</h1></header><p class="muted">Só você vê e edita o seu restaurante. Cada restaurante tem login, cardápio e painel próprios.</p>
 <div id="msg" class="muted"></div>
+<div id="adminSection" hidden></div>
 <div class="card" id="createCard"><h2>Criar meu restaurante</h2>
 <label>Nome do restaurante</label><input id="rname" placeholder="Ex.: Bar do Rubinho">
 <label>Endereço na web (slug)</label><input id="rslug" placeholder="bar-do-rubinho">
@@ -310,5 +318,45 @@ async function saveDish(rid){const body=dishFormValues(rid);
 async function addDish(rid){return saveDish(rid);} // compat: botão antigo chamava addDish
 async function delDish(rid,did){if(confirm('Excluir este prato?')){await api(`/api/restaurants/${rid}/dishes/${did}`,{method:'DELETE',token}); if(editing[rid]===did) resetDishForm(rid); $('#msg').textContent='Prato excluído.'; await loadDishes(rid);}}
 $('#create').onclick=async()=>{if(!strongPinClient($('#rpin').value.trim())){$('#msg').textContent='PIN fraco: use de 6 a 12 dígitos, sem sequência óbvia (123456) nem repetição (111111, 121212).'; return;} try{await api('/api/restaurants',{method:'POST',token,body:{name:$('#rname').value,slug:$('#rslug').value,staff_pin:$('#rpin').value,mode:$('#rmode').value}}); load();}catch(e){$('#msg').textContent=e.message;}};
+
+// Área do administrador DENTRO do painel do dono: só aparece para o
+// login de administrador da plataforma. A verificação é no SERVIDOR:
+// reaproveita GET /api/admin/restaurants, que já está atrás de
+// authAdmin (login de dono + papel admin no banco + ADMIN_EMAIL
+// quando definido). Dono comum recebe 403 e a seção simplesmente
+// não aparece — nada de esconder botão fingindo no navegador, e os
+// dados de todos os restaurantes nunca chegam ao dono comum.
+// As ações (ver pedidos, bloquear, transferir, apagar) continuam na
+// página /admin.html, que segue funcionando como antes.
+async function loadAdminSection(){
+ const box=document.getElementById('adminSection'); if(!box) return;
+ let d;
+ try{d=await api('/api/admin/restaurants',{token});}
+ catch(e){box.hidden=true; box.innerHTML=''; return;} // 401/403: não é admin, não mostra nada
+ const rests=d.restaurants||[];
+ const sum=k=>rests.reduce((a,r)=>a+(Number(r[k])||0),0);
+ const rows=rests.map(r=>`<div class="admin-rest-row">
+  <h3>${esc(r.name)} ${r.blocked?'<span class="admin-blocked">Bloqueado</span>':'<span class="admin-open">Aberto</span>'}</h3>
+  <p class="muted">${esc(r.slug)} · ${r.mode==='delivery'?'🚴 Delivery':'🍽️ Mesas'} · dono: ${esc(r.owner_email)}<br>
+  ${Number(r.dishes)||0} prato(s) · ${Number(r.orders_total)||0} pedido(s) · ${BRL(r.revenue_total_cents||0)} em vendas (mês: ${Number(r.orders_month)||0} pedido(s) · ${BRL(r.revenue_month_cents||0)})<br>
+  <a href="/cardapio.html?r=${esc(r.slug)}${r.mode==='delivery'?'':'&mesa=01'}" target="_blank">Ver cardápio</a> · <a href="/painel.html?r=${esc(r.slug)}" target="_blank">Painel da equipe</a></p>
+ </div>`).join('')||'<p class="muted">Nenhum restaurante cadastrado ainda.</p>';
+ box.innerHTML=`<div class="card admin-section">
+  <h2>👑 Área do administrador</h2>
+  <p class="muted">Você está logado como administrador da plataforma, então aqui aparece tudo geral: todos os restaurantes do MenuFlixx, com o dono de cada um. Abaixo, os seus restaurantes continuam como sempre.</p>
+  <div class="rep-stats">
+   <div class="rep-stat"><b>${rests.length}</b><span>Restaurantes</span></div>
+   <div class="rep-stat"><b>${sum('orders_total')}</b><span>Pedidos (total)</span></div>
+   <div class="rep-stat"><b>${BRL(sum('revenue_total_cents'))}</b><span>Vendas (total)</span></div>
+   <div class="rep-stat"><b>${sum('orders_month')}</b><span>Pedidos (mês)</span></div>
+   <div class="rep-stat"><b>${BRL(sum('revenue_month_cents'))}</b><span>Vendas (mês)</span></div>
+  </div>
+  ${rows}
+  <p><a href="/admin.html"><button type="button">Abrir área do administrador</button></a></p>
+  <p class="muted">Na área do administrador dá para ver os pedidos de cada restaurante, bloquear/desbloquear, transferir para outra conta e apagar restaurante.</p>
+ </div>`;
+ box.hidden=false;
+}
+loadAdminSection();
 load().catch(e=>{$('#msg').textContent=e.message;});
 </script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>
