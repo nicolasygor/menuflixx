@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS dishes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
   name TEXT NOT NULL, description TEXT DEFAULT '', price_cents INTEGER NOT NULL DEFAULT 0,
+  promo_price_cents INTEGER NOT NULL DEFAULT 0,
   photo_url TEXT DEFAULT '', video_url TEXT DEFAULT '', category TEXT DEFAULT 'Pratos',
   active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0
 );
@@ -135,6 +136,7 @@ for (const [table, col, def] of [
   ['orders', 'utm_medium', 'TEXT DEFAULT \'\''],
   ['orders', 'utm_campaign', 'TEXT DEFAULT \'\''],
   ['orders', 'archived', 'INTEGER NOT NULL DEFAULT 0'],
+  ['dishes', 'promo_price_cents', 'INTEGER NOT NULL DEFAULT 0'],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
@@ -249,7 +251,12 @@ function checkRestaurantAccess(req, restaurantId) {
 function publicRestaurant(slug) {
   return db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, created_at FROM restaurants WHERE slug=?').get(slug);
 }
-function dishRow(r) { return { id: r.id, restaurant_id: r.restaurant_id, name: r.name, description: r.description, price_cents: r.price_cents, photo_url: r.photo_url, video_url: r.video_url, category: r.category, active: !!r.active, sort_order: r.sort_order }; }
+// Preço em oferta: só vale se for maior que zero E menor que o preço
+// normal — senão é ignorado (o prato não entra em oferta). O cliente
+// paga sempre o preço em oferta quando ele existe.
+function promoPrice(r) { const p = Number(r.promo_price_cents || 0); return p > 0 && p < Number(r.price_cents || 0) ? p : 0; }
+function effectivePrice(r) { return promoPrice(r) || Number(r.price_cents || 0); }
+function dishRow(r) { return { id: r.id, restaurant_id: r.restaurant_id, name: r.name, description: r.description, price_cents: r.price_cents, promo_price_cents: promoPrice(r), effective_price_cents: effectivePrice(r), photo_url: r.photo_url, video_url: r.video_url, category: r.category, active: !!r.active, sort_order: r.sort_order }; }
 
 // ---------- tráfego pago (UTM) ----------
 // Origem de uma visita/pedido: utm_source da URL, em minúsculas; sem UTM
@@ -355,8 +362,8 @@ app.post('/api/restaurants/:id/dishes', authOwner, (req, res) => {
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso.' });
   const d = req.body || {};
   if (!d.name || d.price_cents === undefined) return res.status(400).json({ error: 'Informe nome e preço do prato.' });
-  const info = db.prepare('INSERT INTO dishes (restaurant_id, name, description, price_cents, photo_url, video_url, category, sort_order) VALUES (?,?,?,?,?,?,?,?)')
-    .run(id, d.name, d.description || '', Math.round(Number(d.price_cents)), d.photo_url || '', d.video_url || '', d.category || 'Pratos', Number(d.sort_order || 0));
+  const info = db.prepare('INSERT INTO dishes (restaurant_id, name, description, price_cents, promo_price_cents, photo_url, video_url, category, sort_order) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(id, d.name, d.description || '', Math.round(Number(d.price_cents)), Math.max(0, Math.round(Number(d.promo_price_cents || 0))), d.photo_url || '', d.video_url || '', d.category || 'Pratos', Number(d.sort_order || 0));
   res.json({ dish: dishRow(db.prepare('SELECT * FROM dishes WHERE id=?').get(Number(info.lastInsertRowid))) });
 });
 app.put('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
@@ -365,8 +372,8 @@ app.put('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
   const d = req.body || {};
   const cur = db.prepare('SELECT * FROM dishes WHERE id=? AND restaurant_id=?').get(dishId, id);
   if (!cur) return res.status(404).json({ error: 'Prato não encontrado neste restaurante.' });
-  db.prepare('UPDATE dishes SET name=?, description=?, price_cents=?, photo_url=?, video_url=?, category=?, active=? WHERE id=?')
-    .run(d.name ?? cur.name, d.description ?? cur.description, d.price_cents !== undefined ? Math.round(Number(d.price_cents)) : cur.price_cents, d.photo_url ?? cur.photo_url, d.video_url ?? cur.video_url, d.category ?? cur.category, d.active !== undefined ? (d.active ? 1 : 0) : cur.active, dishId);
+  db.prepare('UPDATE dishes SET name=?, description=?, price_cents=?, promo_price_cents=?, photo_url=?, video_url=?, category=?, active=? WHERE id=?')
+    .run(d.name ?? cur.name, d.description ?? cur.description, d.price_cents !== undefined ? Math.round(Number(d.price_cents)) : cur.price_cents, d.promo_price_cents !== undefined ? Math.max(0, Math.round(Number(d.promo_price_cents || 0))) : cur.promo_price_cents, d.photo_url ?? cur.photo_url, d.video_url ?? cur.video_url, d.category ?? cur.category, d.active !== undefined ? (d.active ? 1 : 0) : cur.active, dishId);
   res.json({ ok: true });
 });
 app.delete('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
@@ -718,8 +725,9 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
     const d = db.prepare('SELECT * FROM dishes WHERE id=? AND restaurant_id=? AND active=1').get(Number(it.dish_id), r.id);
     if (!d) return res.status(400).json({ error: 'Prato inválido para este restaurante.' });
     const qty = Math.max(1, Number(it.qty || 1));
-    total += d.price_cents * qty;
-    norm.push({ dish_id: d.id, name: d.name, qty, price_cents: d.price_cents });
+    const unit = effectivePrice(d);
+    total += unit * qty;
+    norm.push({ dish_id: d.id, name: d.name, qty, price_cents: unit });
   }
   const trackToken = crypto.randomBytes(16).toString('hex');
   // Origem do pedido: a UTM que o cliente trouxe ao abrir o cardápio

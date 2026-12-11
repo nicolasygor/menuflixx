@@ -41,7 +41,7 @@ async function load(){const d=await api('/api/restaurants/mine',{token}); restau
  <button onclick="editRestaurant(${r.id})">Editar restaurante</button>
  <div id="restEdit-${r.id}" hidden><h3>Editar restaurante</h3><label>Nome</label><input id="rname-${r.id}"><label>Endereço na web (slug — não pode mudar, os links já usam ele)</label><input id="rslug-${r.id}" readonly><label>Tipo — não pode mudar depois de criado</label><input id="rmode-${r.id}" readonly><label>PIN da equipe (deixe em branco para manter o PIN atual)</label><input id="rpin-${r.id}" inputmode="numeric" placeholder="Só preencha para trocar o PIN (mín. 4 dígitos)"><label>Cor principal</label><div><input type="color" id="rcp-${r.id}" oninput="syncColor(${r.id},'primary')"> <input id="rcpt-${r.id}" oninput="syncColorText(${r.id},'primary')" style="width:110px"></div><label>Cor de destaque</label><div><input type="color" id="rca-${r.id}" oninput="syncColor(${r.id},'accent')"> <input id="rcat-${r.id}" oninput="syncColorText(${r.id},'accent')" style="width:110px"></div><label>Logo (URL da imagem)</label><input id="rlogo-${r.id}" placeholder="/assets/logo-nobre-smash.png ou https://…" oninput="updateLogoPreview(${r.id})"><div><img id="rlogoPrev-${r.id}" alt="" style="max-width:160px;max-height:90px;display:none"></div><button onclick="saveRestaurant(${r.id})">Salvar alterações</button> <button class="ghost" onclick="cancelRestaurantEdit(${r.id})">Cancelar</button></div>
  <div id="dishes-${r.id}">Carregando pratos…</div>
- <h3 id="dishFormTitle-${r.id}">Adicionar prato</h3><label>Nome</label><input id="dn-${r.id}"><label>Descrição</label><input id="dd-${r.id}"><label>Preço (R$)</label><input id="dp-${r.id}" type="number" step="0.01" placeholder="36,00"><label>Categoria</label><input id="dc-${r.id}" placeholder="Ex.: Entradas, Petiscos, Pratos"><label>Foto (URL)</label><input id="dph-${r.id}" placeholder="https://…"><label>Vídeo (URL, opcional)</label><input id="dv-${r.id}" placeholder="https://…mp4">
+ <h3 id="dishFormTitle-${r.id}">Adicionar prato</h3><label>Nome</label><input id="dn-${r.id}"><label>Descrição</label><input id="dd-${r.id}"><label>Preço (R$)</label><input id="dp-${r.id}" type="number" step="0.01" placeholder="36,00"><label>Preço em oferta (R$, opcional — deixe em branco se não estiver em oferta; tem que ser menor que o preço normal)</label><input id="dpo-${r.id}" type="number" step="0.01" placeholder="Ex.: 29,90"><label>Categoria</label><input id="dc-${r.id}" placeholder="Ex.: Entradas, Petiscos, Pratos"><label>Foto (URL)</label><input id="dph-${r.id}" placeholder="https://…"><label>Vídeo (URL, opcional)</label><input id="dv-${r.id}" placeholder="https://…mp4">
  <button id="dishSubmit-${r.id}" onclick="saveDish(${r.id})">Adicionar prato</button> <button id="dishCancel-${r.id}" class="ghost" onclick="cancelEdit(${r.id})" hidden>Cancelar</button>
  <div id="report-${r.id}"><h3>Relatórios</h3><p class="muted">Fluxo de clientes e vendas deste restaurante.</p>
  <div class="rep-btns"><button data-p="today" onclick="loadReport(${r.id},'today')">Hoje</button><button data-p="7d" onclick="loadReport(${r.id},'7d')" class="active">Últimos 7 dias</button><button data-p="30d" onclick="loadReport(${r.id},'30d')">Últimos 30 dias</button><button data-p="month" onclick="loadReport(${r.id},'month')">Mês atual</button><label>De <input type="date" id="repFrom-${r.id}"></label><label>Até <input type="date" id="repTo-${r.id}"></label><button onclick="loadReportCustom(${r.id})">Aplicar</button></div>
@@ -128,12 +128,14 @@ async function delCampaign(rid,cid){if(!confirm('Excluir esta campanha e o gasto
 async function loadDishes(rid){const dd=await api(`/api/restaurants/${rid}/dishes`,{token});
  dishesByRestaurant[rid]=dd.dishes;
  const box=document.getElementById('dishes-'+rid); if(!box) return;
- box.innerHTML='<table><tr><th>Prato</th><th>Categoria</th><th>Preço</th><th></th></tr>'+dd.dishes.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.category||'Pratos')}</td><td>${BRL(x.price_cents)}</td><td><button onclick="editDish(${rid},${x.id})">Editar</button> <button class="ghost" onclick="delDish(${rid},${x.id})">Excluir</button></td></tr>`).join('')+'</table>';
+ box.innerHTML='<table><tr><th>Prato</th><th>Categoria</th><th>Preço</th><th>Oferta</th><th></th></tr>'+dd.dishes.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.category||'Pratos')}</td><td>${BRL(x.price_cents)}</td><td>${x.promo_price_cents?BRL(x.promo_price_cents):'—'}</td><td><button onclick="editDish(${rid},${x.id})">Editar</button> <button class="ghost" onclick="delDish(${rid},${x.id})">Excluir</button></td></tr>`).join('')+'</table>';
  const sum=document.getElementById('restSummary-'+rid); if(sum) sum.textContent=dd.dishes.length+(dd.dishes.length===1?' prato':' pratos');}
 function dishFormValues(rid){const price=parseFloat(document.getElementById('dp-'+rid).value.replace(',','.'))||0;
- return {name:document.getElementById('dn-'+rid).value,description:document.getElementById('dd-'+rid).value,price_cents:Math.round(price*100),category:document.getElementById('dc-'+rid).value||'Pratos',photo_url:document.getElementById('dph-'+rid).value,video_url:document.getElementById('dv-'+rid).value};}
+ const promoRaw=document.getElementById('dpo-'+rid).value.replace(',','.');
+ const promo=promoRaw===''?0:(parseFloat(promoRaw)||0);
+ return {name:document.getElementById('dn-'+rid).value,description:document.getElementById('dd-'+rid).value,price_cents:Math.round(price*100),promo_price_cents:Math.round(promo*100),category:document.getElementById('dc-'+rid).value||'Pratos',photo_url:document.getElementById('dph-'+rid).value,video_url:document.getElementById('dv-'+rid).value};}
 function resetDishForm(rid){editing[rid]=null;
- ['dn','dd','dp','dc','dph','dv'].forEach(p=>{document.getElementById(p+'-'+rid).value='';});
+ ['dn','dd','dp','dpo','dc','dph','dv'].forEach(p=>{document.getElementById(p+'-'+rid).value='';});
  document.getElementById('dishFormTitle-'+rid).textContent='Adicionar prato';
  document.getElementById('dishSubmit-'+rid).textContent='Adicionar prato';
  document.getElementById('dishCancel-'+rid).hidden=true;}
@@ -142,6 +144,7 @@ function editDish(rid,did){const x=(dishesByRestaurant[rid]||[]).find(d=>d.id===
  document.getElementById('dn-'+rid).value=x.name||'';
  document.getElementById('dd-'+rid).value=x.description||'';
  document.getElementById('dp-'+rid).value=(x.price_cents/100).toFixed(2);
+ document.getElementById('dpo-'+rid).value=x.promo_price_cents?(x.promo_price_cents/100).toFixed(2):'';
  document.getElementById('dc-'+rid).value=x.category||'Pratos';
  document.getElementById('dph-'+rid).value=x.photo_url||'';
  document.getElementById('dv-'+rid).value=x.video_url||'';
@@ -178,6 +181,7 @@ async function saveRestaurant(rid){const name=document.getElementById('rname-'+r
  try{await api(`/api/restaurants/${rid}`,{method:'PUT',token,body}); $('#msg').textContent='Restaurante atualizado! ✅'; await load();}
  catch(e){$('#msg').textContent=e.message;}}
 async function saveDish(rid){const body=dishFormValues(rid);
+ if(body.promo_price_cents>0&&body.promo_price_cents>=body.price_cents){$('#msg').textContent='O preço em oferta precisa ser menor que o preço normal.'; return;}
  try{
   if(editing[rid]){await api(`/api/restaurants/${rid}/dishes/${editing[rid]}`,{method:'PUT',token,body}); $('#msg').textContent='Prato atualizado! ✅';}
   else{await api(`/api/restaurants/${rid}/dishes`,{method:'POST',token,body}); $('#msg').textContent='Prato adicionado! ✅';}

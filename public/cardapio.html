@@ -19,6 +19,12 @@
     </div>
     <div class="catchips" id="cats"></div>
   </header>
+  <!-- Ofertas em destaque — SÓ Nobre Smash: carrossel horizontal de
+       banners grandes, um ao lado do outro. Sem oferta, não aparece. -->
+  <section id="offersSection" class="offers" hidden>
+    <h2 class="offers-title">🔥 Ofertas</h2>
+    <div id="offersTrack" class="offers-track"></div>
+  </section>
   <main id="list" class="dishlist"></main>
 </div>
 
@@ -87,6 +93,28 @@ function saveFavs(){try{localStorage.setItem(favKey(),JSON.stringify([...favs]))
 function toggleFav(id){if(favs.has(id)) favs.delete(id); else favs.add(id); saveFavs(); renderCats(); renderList(); updateStoryFav();}
 function isFav(id){return favs.has(id);}
 function ratingHtml(x){const r=dishRatings[x.id]; if(!r||!r.count) return '<p class="dish-rating"><span class="stars-empty">☆</span> <span class="rating-new">Novo</span></p>'; return `<p class="dish-rating"><span class="stars">★</span> ${String(r.avg.toFixed(1)).replace('.',',')} (${r.count})</p>`;}
+// Preço em oferta: vale o promocional quando existe (e é menor que o
+// normal); senão vale o preço normal. O servidor cobra o mesmo valor.
+function effPrice(x){const p=Number(x.promo_price_cents||0); return p>0&&p<Number(x.price_cents||0)?p:Number(x.price_cents||0);}
+function isOffer(x){return effPrice(x)<Number(x.price_cents||0);}
+function discountPct(x){return Math.round((1-effPrice(x)/Number(x.price_cents||0))*100);}
+function priceHtml(x){return isOffer(x)?`<p class="dishprice"><span class="dish-old">${BRL(x.price_cents)}</span> ${BRL(effPrice(x))}</p>`:`<p class="dishprice">${BRL(x.price_cents)}</p>`;}
+// Ofertas: carrossel horizontal, um banner grande ao lado do outro.
+// Só aparece na Nobre Smash, só quando há prato em oferta, só na visão
+// geral (Todos, sem busca). Tocar no banner abre a tela do prato.
+function renderOffers(){
+ const sec=$('#offersSection'); if(!sec) return;
+ const offers=isAppDelivery&&activeCat==='Todos'&&!searchTerm?dishes.filter(isOffer):[];
+ if(!offers.length){sec.hidden=true; sec.querySelector('#offersTrack').innerHTML=''; return;}
+ sec.hidden=false;
+ sec.querySelector('#offersTrack').innerHTML=offers.map(x=>{const i=dishes.indexOf(x); const n=cart[x.id]||0;
+  return `<article class="offer-card" onclick="openStory(${i})">
+   <div class="offer-media">${thumb(x)}<span class="offer-badge">🔥 OFERTA</span><span class="offer-discount">-${discountPct(x)}%</span></div>
+   <div class="offer-info"><h3>${esc(x.name)}</h3><p>${esc(x.description||'')}</p>
+   <p class="offer-price"><span class="dish-old">${BRL(x.price_cents)}</span> ${BRL(effPrice(x))}</p>
+   <button class="offer-add" onclick="event.stopPropagation();add(${x.id});" aria-label="Adicionar ${esc(x.name)}">+ Adicionar${n?` (${n})`:''}</button></div>
+  </article>`;}).join('');
+}
 async function loadRatings(){try{const d=await api('/api/public/r/'+slug+'/dish-ratings'); dishRatings=d.ratings||{};}catch(e){dishRatings={}}}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const catsOf=()=>['Todos',...new Set(dishes.map(x=>x.category||'Pratos'))];
@@ -122,7 +150,7 @@ function renderCats(){const cats=isAppDelivery?['Todos','Favoritos',...new Set(d
  $('#cats').innerHTML=cats.map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${c==='Favoritos'?'♥ Favoritos':esc(c)}</button>`).join('');}
 function setCat(c){activeCat=c; renderCats(); renderList(); document.getElementById('listView').scrollIntoView();}
 function thumb(x){return x.photo_url?`<img src="${esc(x.photo_url)}" alt="">`:(x.video_url?`<video src="${esc(x.video_url)}" muted playsinline preload="metadata"></video>`:`<div class="thumb-empty">🍽️</div>`);}
-function renderList(){const el=$('#list'); const list=visible();
+function renderList(){renderOffers(); const el=$('#list'); const list=visible();
  if(!dishes.length){el.innerHTML='<p style="padding:40px 20px">Cardápio vazio.</p>'; return;}
  if(!list.length){el.innerHTML=searchTerm?`<p style="padding:40px 20px">Nada encontrado para “${esc(searchTerm)}”. Tente outro nome ou limpe a busca.</p>`:activeCat==='Favoritos'?'<p style="padding:40px 20px">♥ Nenhum favorito ainda.<br>Toque no ♡ de um produto para guardar aqui.</p>':'<p style="padding:40px 20px">Nada nesta categoria.</p>'; return;}
  el.innerHTML=catsOf().filter(c=>c!=='Todos'&&(activeCat==='Todos'||activeCat==='Favoritos'||activeCat===c)).map(c=>{
@@ -133,7 +161,7 @@ function renderList(){const el=$('#list'); const list=visible();
    const rating=isAppDelivery?ratingHtml(x):'';
    return `<article class="dishrow" onclick="openStory(${i})">
     <div class="thumb">${thumb(x)}${x.video_url?'<span class="play">▶</span>':''}</div>
-    <div class="dishinfo">${isAppDelivery?`<div class="dish-head"><h3>${esc(x.name)}</h3>${favBtn}</div>`:`<h3>${esc(x.name)}</h3>`}<p>${esc(x.description||'')}</p><p class="dishprice">${BRL(x.price_cents)}</p>${rating}</div>
+    <div class="dishinfo">${isAppDelivery?`<div class="dish-head"><h3>${esc(x.name)}</h3>${favBtn}</div>`:`<h3>${esc(x.name)}</h3>`}<p>${esc(x.description||'')}</p>${priceHtml(x)}${rating}</div>
     <button class="quickadd" onclick="event.stopPropagation();add(${x.id});" aria-label="Adicionar ${esc(x.name)}">+${n?` <span class="quickqty">${n}</span>`:''}</button>
    </article>`;}).join('');
  }).join('');}
@@ -141,7 +169,7 @@ function openStory(i){storyIdx=i; showStory();}
 function updateStoryFav(){const x=dishes[storyIdx]; const b=$('#storyFav'); if(!x||!isAppDelivery){b.hidden=true; return;} b.hidden=false; b.textContent=isFav(x.id)?'♥ Favoritado':'♡ Favoritar'; b.classList.toggle('on',isFav(x.id));}
 function showStory(){const x=dishes[storyIdx]; if(!x) return;
  $('#storyMedia').innerHTML=x.video_url?`<video src="${esc(x.video_url)}" autoplay muted loop playsinline></video>`:`<img src="${esc(x.photo_url||'')}" alt="">`;
- $('#storyCat').textContent=x.category||'Pratos'; $('#storyName').textContent=x.name; $('#storyDesc').textContent=x.description||''; $('#storyPrice').textContent=BRL(x.price_cents);
+ $('#storyCat').textContent=x.category||'Pratos'; $('#storyName').textContent=x.name; $('#storyDesc').textContent=x.description||''; $('#storyPrice').innerHTML=isOffer(x)?`<span class="dish-old">${BRL(x.price_cents)}</span> ${BRL(effPrice(x))}`:BRL(x.price_cents);
  const sr=$('#storyRating'); if(isAppDelivery){const r=dishRatings[x.id]; sr.innerHTML=r&&r.count?`<span class="stars">★</span> ${String(r.avg.toFixed(1)).replace('.',',')} (${r.count})`:'<span class="stars-empty">☆</span> <span class="rating-new">Novo</span>';} else sr.innerHTML='';
  updateStoryFav();
  $('#storyCount').textContent=(storyIdx+1)+' de '+dishes.length;
@@ -154,13 +182,13 @@ function dec(id){if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} update
 function update(){const n=Object.values(cart).reduce((a,b)=>a+b,0); $('#send').textContent=isAppDelivery&&n>0?`Ver pedido (${n}) • ${BRL(cartTotal())}`:'Ver pedido ('+n+')'; const x=dishes[storyIdx]; if(x) $('#storyQty').textContent=cart[x.id]||0;}
 function cartItems(){return Object.entries(cart).map(([dish_id,qty])=>({dish_id:Number(dish_id),qty})).filter(i=>i.qty>0);}
 function savedUtm(){try{return JSON.parse(sessionStorage.getItem('mf_utm')||'{}');}catch(e){return {};}}
-function cartTotal(){return cartItems().reduce((t,i)=>{const d=dishes.find(x=>x.id===i.dish_id); return t+(d?d.price_cents*i.qty:0);},0);}
+function cartTotal(){return cartItems().reduce((t,i)=>{const d=dishes.find(x=>x.id===i.dish_id); return t+(d?effPrice(d)*i.qty:0);},0);}
 async function sendOrder(){
  const items=cartItems(); if(!items.length) return alert('Adicione um prato primeiro.');
  if(isDelivery){openCheckout(); return;}
  await api('/api/public/r/'+slug+'/orders',{method:'POST',body:{table_label:mesa,items,utm:savedUtm()}}); cart={}; update(); renderList(); closeStory(); alert('Pedido enviado para a cozinha!');}
 function openCheckout(){
- $('#checkoutSummary').innerHTML=cartItems().map(i=>{const d=dishes.find(x=>x.id===i.dish_id); return `<div class="orderitem"><span>${i.qty}x ${esc(d.name)}</span><span>${BRL(d.price_cents*i.qty)}</span></div>`;}).join('');
+ $('#checkoutSummary').innerHTML=cartItems().map(i=>{const d=dishes.find(x=>x.id===i.dish_id); return `<div class="orderitem"><span>${i.qty}x ${esc(d.name)}</span><span>${BRL(effPrice(d)*i.qty)}</span></div>`;}).join('');
  $('#checkoutTotal').textContent='Total: '+BRL(cartTotal());
  $('#coMsg').textContent=''; $('#checkoutModal').hidden=false;
 }

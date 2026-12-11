@@ -255,3 +255,30 @@ body.app-delivery #send{font-size:16px}
   body.app-delivery .thumb{flex-basis:96px;width:96px;height:96px}
   body.app-delivery .dishinfo h3{font-size:15px}
 }
+
+/* Ofertas em destaque — SÓ Nobre Smash (body.app-delivery).
+   Carrossel horizontal: um banner grande ao lado do outro, rolando
+   para o lado com o dedo (scroll-snap), não uma lista para baixo.
+   Sem prato em oferta a seção fica escondida (hidden no HTML). */
+body.app-delivery .offers{padding:6px 0 2px}
+body.app-delivery .offers-title{font-size:19px;margin:14px 16px 8px;color:#efe6cf}
+body.app-delivery .offers-track{display:flex;gap:12px;overflow-x:auto;padding:4px 16px 14px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+body.app-delivery .offers-track::-webkit-scrollbar{display:none}
+body.app-delivery .offer-card{flex:0 0 78%;max-width:340px;scroll-snap-align:start;background:#1e1a16;border:1px solid #3a3226;border-radius:18px;overflow:hidden;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+body.app-delivery .offer-card:active{transform:scale(.98)}
+body.app-delivery .offer-media{position:relative;height:190px;background:#0f1413}
+body.app-delivery .offer-media img,body.app-delivery .offer-media video{width:100%;height:100%;object-fit:cover;display:block}
+body.app-delivery .offer-badge{position:absolute;top:10px;left:10px;background:#f97316;color:#1a0e00;font-weight:800;font-size:12px;letter-spacing:1px;padding:5px 10px;border-radius:99px}
+body.app-delivery .offer-discount{position:absolute;top:10px;right:10px;background:#22c55e;color:#062b16;font-weight:800;font-size:13px;padding:5px 10px;border-radius:99px}
+body.app-delivery .offer-info{padding:14px 16px 16px}
+body.app-delivery .offer-info h3{margin:0 0 4px;font-size:18px}
+body.app-delivery .offer-info p{margin:0;color:#a8b0ad;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.app-delivery .offer-price{margin-top:8px !important;font-size:20px !important;font-weight:800 !important;color:#f97316 !important;-webkit-line-clamp:1 !important}
+body.app-delivery .dish-old{text-decoration:line-through;color:#9a8f7a;font-weight:400;font-size:14px;margin-right:6px}
+body.app-delivery .offer-add{width:100%;margin-top:12px;padding:13px;font-size:16px}
+@media (min-width:900px){
+  body.app-delivery .offers-title{margin:18px 24px 10px;font-size:22px}
+  body.app-delivery .offers-track{padding:4px 24px 16px}
+  body.app-delivery .offer-card{flex:0 0 340px}
+  body.app-delivery .offer-media{height:210px}
+}
