@@ -9,6 +9,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const webpush = require('web-push');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = process.env.PORT || 3000;
@@ -141,6 +142,18 @@ CREATE TABLE IF NOT EXISTS customer_favorites (
   dish_id INTEGER NOT NULL REFERENCES dishes(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (customer_id, restaurant_id, dish_id)
+);
+-- Inscrições de notificação push da equipe, uma por aparelho/navegador,
+-- por restaurante. O endpoint é único: o mesmo aparelho reativando só
+-- atualiza a inscrição. Quando o navegador responde 410/404 (inscrição
+-- morta), a linha é apagada no envio.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  endpoint TEXT UNIQUE NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
 // Migrações leves (bancos antigos não têm estas colunas):
@@ -289,6 +302,64 @@ function publicRestaurant(slug) {
 function promoPrice(r) { const p = Number(r.promo_price_cents || 0); return p > 0 && p < Number(r.price_cents || 0) ? p : 0; }
 function effectivePrice(r) { return promoPrice(r) || Number(r.price_cents || 0); }
 function dishRow(r) { return { id: r.id, restaurant_id: r.restaurant_id, name: r.name, description: r.description, price_cents: r.price_cents, promo_price_cents: promoPrice(r), effective_price_cents: effectivePrice(r), photo_url: r.photo_url, video_url: r.video_url, category: r.category, active: !!r.active, sort_order: r.sort_order }; }
+
+// ---------- notificação push (Web Push / VAPID) ----------
+// Chaves geradas com `node scripts/gen-vapid.js` (nunca commite a
+// privada): no Railway, defina VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY nas
+// variáveis de ambiente. Sem elas, o push fica DESATIVADO e o painel
+// mostra isso no botão — nada quebra. A chave pública é pública por
+// natureza (o navegador precisa dela para criar a inscrição) e sai
+// pela rota GET /api/public/push-key; a privada NUNCA sai do servidor.
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:nicolasygor34@gmail.com';
+let pushEnabled = false;
+if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
+  try {
+    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+    pushEnabled = true;
+    console.log('[menuflixx] Push ativado (chaves VAPID configuradas).');
+  } catch (e) {
+    console.log('[menuflixx] Push DESATIVADO: chaves VAPID inválidas —', e.message);
+  }
+} else {
+  console.log('[menuflixx] Push DESATIVADO: defina VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY. Gere com: node scripts/gen-vapid.js');
+}
+function brlServer(c) { return (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+// Envia para TODAS as inscrições daquele restaurante. Inscrição morta
+// (410 Gone / 404) é apagada para não tentar de novo. Nunca joga erro
+// para quem chamou — push é melhor esforço, o pedido já foi salvo.
+async function sendPushToRestaurant(restaurantId, payload) {
+  if (!pushEnabled) return { sent: 0, removed: 0 };
+  const subs = db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE restaurant_id=?').all(restaurantId);
+  let sent = 0, removed = 0;
+  for (const s of subs) {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload), { TTL: 3600, urgency: 'high' });
+      sent++;
+    } catch (e) {
+      if (e.statusCode === 410 || e.statusCode === 404) {
+        db.prepare('DELETE FROM push_subscriptions WHERE endpoint=?').run(s.endpoint);
+        removed++;
+      } else {
+        console.log('[menuflixx] Falha ao enviar push para', String(s.endpoint).slice(0, 60), '—', e.message);
+      }
+    }
+  }
+  return { sent, removed };
+}
+// Aviso de pedido novo (delivery e mesa) e de chamar garçom / pedir a
+// conta. Roda em segundo plano: não atrasa nem bloqueia a resposta
+// do pedido. O toque na notificação abre o painel do restaurante.
+function notifyNewOrder(r, order) {
+  const items = order.items || [];
+  const summary = items.map(i => i.qty + 'x ' + i.name).join(', ');
+  const title = order.type === 'call_waiter' ? '🔔 Chamar garçom' : order.type === 'bill' ? '🧾 Pedir a conta' : '🍔 Novo pedido — ' + r.name;
+  const body = (order.type === 'call_waiter' || order.type === 'bill')
+    ? (order.table_label || 'Mesa') + ' — ' + (order.type === 'call_waiter' ? 'chamou o garçom.' : 'pediu a conta.')
+    : (summary ? summary + ' — ' : '') + brlServer(order.total_cents);
+  sendPushToRestaurant(r.id, { title, body, url: '/painel.html?r=' + r.slug, tag: 'order-' + order.id, orderId: order.id }).catch(() => {});
+}
 
 // ---------- tráfego pago (UTM) ----------
 // Origem de uma visita/pedido: utm_source da URL, em minúsculas; sem UTM
@@ -774,6 +845,35 @@ app.post('/api/restaurants/:id/orders/archive-today', authOwner, (req, res) => {
   archiveToday(req, res, id);
 });
 
+// ---------- notificação push da equipe ----------
+// A chave pública VAPID (o navegador precisa dela para criar a
+// inscrição). Sem chaves no servidor, devolve 503 e o painel mostra
+// que o push não está configurado.
+app.get('/api/public/push-key', (req, res) => {
+  if (!pushEnabled) return res.status(503).json({ error: 'Notificações push não configuradas no servidor.' });
+  res.json({ publicKey: VAPID_PUBLIC_KEY });
+});
+// Inscreve ESTE aparelho/navegador para receber push deste restaurante.
+// Só com o token da equipe (PIN) — a inscrição fica presa ao
+// restaurant_id do token, nunca ao de outro restaurante.
+app.post('/api/staff/push/subscribe', authStaffOrOwner, (req, res) => {
+  if (!pushEnabled) return res.status(503).json({ error: 'Notificações push não configuradas no servidor.' });
+  const sub = (req.body || {}).subscription || {};
+  if (!sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return res.status(400).json({ error: 'Inscrição push inválida.' });
+  db.prepare(`INSERT INTO push_subscriptions (restaurant_id, endpoint, p256dh, auth) VALUES (?,?,?,?)
+    ON CONFLICT(endpoint) DO UPDATE SET restaurant_id=excluded.restaurant_id, p256dh=excluded.p256dh, auth=excluded.auth, created_at=datetime('now')`)
+    .run(Number(req.staff.restaurant_id), String(sub.endpoint).slice(0, 500), String(sub.keys.p256dh), String(sub.keys.auth));
+  res.json({ ok: true });
+});
+app.post('/api/staff/push/unsubscribe', authStaffOrOwner, (req, res) => {
+  const ep = String((req.body || {}).endpoint || '');
+  if (ep) db.prepare('DELETE FROM push_subscriptions WHERE endpoint=? AND restaurant_id=?').run(ep, Number(req.staff.restaurant_id));
+  res.json({ ok: true });
+});
+app.get('/api/staff/push/status', authStaffOrOwner, (req, res) => {
+  res.json({ configured: pushEnabled });
+});
+
 // ---------- público: cardápio do cliente ----------
 app.get('/api/public/r/:slug', (req, res) => {
   const r = publicRestaurant(req.params.slug);
@@ -867,6 +967,8 @@ app.post('/api/public/r/:slug/orders', (req, res) => {
   // Cliente logado: salva o WhatsApp/endereço do pedido no perfil, para
   // o próximo checkout já vir pré-preenchido.
   if (customerId && isDelivery) db.prepare('UPDATE customers SET phone=?, address=? WHERE id=?').run(cust.phone, cust.address, customerId);
+  // Push para a equipe (em segundo plano, não bloqueia a resposta).
+  notifyNewOrder(r, { id: Number(info.lastInsertRowid), type: isDelivery ? 'delivery' : (type || 'order'), items: norm, total_cents: total, table_label: isDelivery ? 'Delivery' : (table_label || 'Mesa 01') });
   res.json({ ok: true, order_id: Number(info.lastInsertRowid), total_cents: total, track_token: trackToken });
 });
 app.post('/api/public/r/:slug/call', (req, res) => {
@@ -877,6 +979,7 @@ app.post('/api/public/r/:slug/call', (req, res) => {
   if (!['call_waiter', 'bill'].includes(type)) return res.status(400).json({ error: 'Tipo inválido.' });
   const info = db.prepare('INSERT INTO orders (restaurant_id, table_label, type, items_json, total_cents, status, track_token) VALUES (?,?,?,?,0,?,?)')
     .run(r.id, table_label || 'Mesa 01', type, '[]', 'open', crypto.randomBytes(16).toString('hex'));
+  notifyNewOrder(r, { id: Number(info.lastInsertRowid), type, items: [], total_cents: 0, table_label: table_label || 'Mesa 01' });
   res.json({ ok: true, order_id: Number(info.lastInsertRowid) });
 });
 

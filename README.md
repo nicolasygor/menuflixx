@@ -112,6 +112,17 @@ e prova o isolamento entre restaurantes.
    comando de início `npm start`. Os dois têm plano gratuito para começar.
    Defina as variáveis de ambiente: `SESSION_SECRET` (uma frase longa
    e aleatória), `ADMIN_EMAIL` (seu e-mail) e `PORT` (a plataforma define).
+   **Notificação push (pedido novo, mesmo com o painel fechado):**
+   rode `node scripts/gen-vapid.js` e defina no Railway
+   `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY` (e, se quiser,
+   `VAPID_SUBJECT`, ex.: `mailto:nicolasygor34@gmail.com`). A privada
+   nunca vai para o código nem para o GitHub — só para as Variables do
+   Railway. Sem essas duas variáveis, o push fica desativado e o botão
+   "Ativar notificações" do painel avisa isso; nada quebra. Depois de
+   definir, cada aparelho da equipe toca em "Ativar notificações" no
+   painel (com o app instalado na tela inicial, no Android funciona com
+   o app fechado; no iPhone precisa de iOS 16.4+). Ao entrar um pedido
+   novo, o servidor envia o push e o toque na notificação abre o painel.
 3. **Banco em produção — VOLUME PERSISTENTE (obrigatório, senão o banco some):**
    Por padrão o Railway usa armazenamento efêmero: a cada redeploy ele
    cria um container novo e o arquivo `menuflixx.db` some junto com

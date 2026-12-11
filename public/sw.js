@@ -2,7 +2,7 @@
 // Só faz cache do app shell (páginas, CSS, JS, ícones). Nunca faz cache
 // de chamadas de API (/api/*): pedidos, painel e login sempre vão à rede,
 // para nunca mostrar pedido ou cardápio desatualizado.
-const CACHE = 'menuflixx-v3';
+const CACHE = 'menuflixx-v4';
 const SHELL = [
   '/',
  '/index.html',
@@ -58,5 +58,43 @@ self.addEventListener('fetch', (e) => {
         }
         throw new Error('offline');
       })
+  );
+});
+
+// ---------- notificação push (pedido novo) ----------
+// O service worker é quem recebe o push e mostra a notificação — por
+// isso ela chega mesmo com o painel minimizado ou fechado, desde que o
+// navegador esteja rodando (no Android, com o app instalado na tela
+// inicial, funciona com o app fechado; no iPhone, precisa do app
+// instalado e do iOS 16.4 ou mais novo).
+self.addEventListener('push', (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch { data = { body: e.data ? e.data.text() : '' }; }
+  const title = data.title || 'MenuFlixx — novo pedido';
+  const url = data.url || '/painel.html';
+  e.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || 'Chegou um pedido novo.',
+      icon: '/assets/icon-192.png',
+      badge: '/assets/icon-192.png',
+      tag: data.tag || 'menuflixx-order',
+      renotify: true,
+      data: { url },
+    })
+  );
+});
+
+// Tocar na notificação abre (ou foca) o painel do restaurante.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/painel.html';
+  const target = new URL(url, self.location.origin).href;
+  e.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if (c.url === target || c.url.startsWith(target.split('?')[0])) { return c.focus(); }
+      }
+      return clients.openWindow(target);
+    })
   );
 });
