@@ -16,6 +16,7 @@
 <div class="row"><button id="attendAll">Atender todos os abertos</button><button id="clearAttended" class="ghost" style="display:none">Limpar atendidos de hoje</button></div>
 <div id="orders"></div></div>
 <p><a href="/">← Voltar</a></p></div>
+<div id="confirmModal" class="confirm-overlay" hidden><div class="confirm-card"><p id="confirmText"></p><div class="confirm-actions"><button id="confirmCancel" class="ghost">Cancelar</button><button id="confirmOk">Confirmar</button></div></div></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r');
 let filter='all';
@@ -49,6 +50,15 @@ function updateSoundBtn(){$('#soundBtn').textContent=soundOn?'🔔 Som ativado':
 $('#soundBtn').onclick=()=>{soundOn=!soundOn; localStorage.setItem('mf_sound',soundOn?'1':'0'); updateSoundBtn(); if(soundOn) beep();};
 updateSoundBtn();
 document.querySelectorAll('#tabs .chip').forEach(b=>{b.onclick=()=>{filter=b.dataset.filter; document.querySelectorAll('#tabs .chip').forEach(x=>x.classList.toggle('active',x===b)); render();};});
+// Delivery não tem chamar garçom nem pedir a conta: esconde essas abas
+// (só fazem sentido para mesa). Se a aba ativa for uma delas, volta para Todos.
+function applyModeTabs(){
+ document.querySelectorAll('#tabs .chip[data-filter="call_waiter"], #tabs .chip[data-filter="bill"]').forEach(b=>{b.style.display=restaurantMode==='delivery'?'none':'';});
+ if(restaurantMode==='delivery'&&(filter==='call_waiter'||filter==='bill')){
+  filter='all';
+  document.querySelectorAll('#tabs .chip').forEach(x=>x.classList.toggle('active',x.dataset.filter==='all'));
+ }
+}
 function visibleOrders(){if(filter==='attended') return orders.filter(o=>!isOpen(o)); if(filter==='all') return orders.filter(o=>isOpen(o)); return orders.filter(o=>isOpen(o)&&o.type===filter);}
 // Estado vazio por aba: cartão com ícone e dica, em vez de só uma linha.
 const EMPTY_STATE={
@@ -62,6 +72,7 @@ const EMPTY_STATE={
 function emptyHtml(){const e=EMPTY_STATE[filter]||EMPTY_STATE.all; return `<div class="empty-state"><div class="empty-icon">${e[0]}</div><h3>${e[1]}</h3><p>${e[2]}</p></div>`;}
 function sorted(list){return [...list].sort((a,b)=>{const sa=isOpen(a)?0:1,sb=isOpen(b)?0:1; if(sa!==sb) return sa-sb; return (b.created_at||'').localeCompare(a.created_at||'')||b.id-a.id;});}
 function render(){
+ applyModeTabs();
  const open=orders.filter(o=>isOpen(o));
  const attended=orders.filter(o=>!isOpen(o));
  $('#count').textContent=open.length+' abertos';
@@ -113,9 +124,28 @@ async function advance(id,status){await api('/api/staff/orders/'+id,{method:'PAT
 // confirmação. Não apaga de verdade: o pedido some do painel, mas
 // continua no banco e no relatório do mês. Pedido aberto nunca mostra
 // o botão e o servidor recusa.
-async function archiveOrder(id){if(!confirm('Arquivar este pedido? Ele some do painel, mas continua no relatório.'))return; try{await api('/api/staff/orders/'+id+'/archive',{method:'POST',token:getToken('mf_staff')}); load();}catch(e){alert(e.message);}}
+// Modal de confirmação próprio, no lugar do diálogo nativo do navegador:
+// fundo escuro, botões no padrão do painel. Devolve true/false. Fechar
+// no X não há: Cancelar, clicar fora do cartão ou Esc cancelam.
+let confirmResolve=null;
+function askConfirm(msg){
+ return new Promise(res=>{
+  $('#confirmText').textContent=msg;
+  $('#confirmModal').hidden=false;
+  confirmResolve=res;
+ });
+}
+function closeConfirm(v){
+ $('#confirmModal').hidden=true;
+ if(confirmResolve){const r=confirmResolve; confirmResolve=null; r(v);}
+}
+$('#confirmCancel').onclick=()=>closeConfirm(false);
+$('#confirmOk').onclick=()=>closeConfirm(true);
+$('#confirmModal').addEventListener('click',e=>{if(e.target.id==='confirmModal') closeConfirm(false);});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#confirmModal').hidden) closeConfirm(false);});
+async function archiveOrder(id){if(!(await askConfirm('Arquivar este pedido? Ele some do painel, mas continua no relatório.')))return; try{await api('/api/staff/orders/'+id+'/archive',{method:'POST',token:getToken('mf_staff')}); load();}catch(e){alert(e.message);}}
 // "Limpar atendidos de hoje": arquiva só os finalizados de hoje.
-$('#clearAttended').onclick=async()=>{const today=new Date().toISOString().slice(0,10); const n=orders.filter(o=>!isOpen(o)&&String(o.created_at||'').slice(0,10)===today).length; if(!n)return; if(!confirm('Arquivar os '+n+' pedidos atendidos de hoje? Eles somem do painel, mas continuam no relatório do mês.'))return; try{await api('/api/staff/orders/archive-today',{method:'POST',token:getToken('mf_staff')}); load();}catch(e){alert(e.message);}};
+$('#clearAttended').onclick=async()=>{const today=new Date().toISOString().slice(0,10); const n=orders.filter(o=>!isOpen(o)&&String(o.created_at||'').slice(0,10)===today).length; if(!n)return; if(!(await askConfirm('Arquivar os '+n+' pedidos atendidos de hoje? Eles somem do painel, mas continuam no relatório do mês.')))return; try{await api('/api/staff/orders/archive-today',{method:'POST',token:getToken('mf_staff')}); load();}catch(e){alert(e.message);}};
 $('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>isOpen(o)).map(o=>o.id);
  for(const id of ids){const o=orders.find(x=>x.id===id); if(!o) continue;
   const st=(restaurantMode==='delivery'&&o.type==='delivery'&&NEXT_STEP[o.status])?NEXT_STEP[o.status]:'attended';
