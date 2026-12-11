@@ -1,7 +1,7 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acompanhar pedido — MenuFlixx</title><link rel="stylesheet" href="/style.css"><script>(function(){var q=new URLSearchParams(location.search);var s=q.get('r');if(s){var l=document.createElement('link');l.rel='manifest';l.href='/manifest/'+encodeURIComponent(s)+'.json';document.head.appendChild(l);}})();</script><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body><div class="wrap">
 <header class="menu-header"><div class="menu-title"><img id="rlogo" class="rlogo" alt="" hidden><h1 id="rname">Acompanhar pedido</h1><span id="orderNo" class="mesa"></span></div></header>
-<div id="err" class="card" hidden><p>Não consegui abrir este pedido. O link pode estar errado ou expirado — peça um novo link no restaurante.</p><p><a href="/">← Voltar</a></p></div>
+<div id="err" class="card" hidden><p>Não consegui abrir este pedido. O link pode estar errado ou expirado — peça um novo link no restaurante.</p><p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a></p></div>
 <div id="track" hidden>
   <div class="card">
     <h2 id="statusTitle">Recebido</h2>

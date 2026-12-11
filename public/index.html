@@ -3,7 +3,8 @@
 <header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div>
 <h1>MenuFlixx</h1></header>
 <p class="muted">Cardápio em vídeo para bares e restaurantes. O cliente vê o prato em vídeo, pede na mesa, chama o garçom e pede a conta. A cozinha recebe na hora.</p>
-<div class="card"><h2>Para o restaurante</h2>
+<div class="card" id="sessionCard" hidden><h2>Você está logado</h2><div id="sessionBody"></div></div>
+<div class="card" id="restaurantCard"><h2>Para o restaurante</h2>
 <p>Crie sua conta, cadastre seu cardápio com fotos e vídeos, e receba pedidos no painel da equipe.</p>
 <div class="row"><a href="/auth.html"><button>Entrar / Criar conta</button></a><a href="/dashboard.html"><button class="ghost">Meu painel</button></a></div></div>
 <!-- Seções internas não ficam neste arquivo: só o servidor
@@ -12,32 +13,127 @@
 <p class="muted"><a href="/privacidade.html">Privacidade</a></p></div>
 <script src="/app.js"></script>
 <script>
-// Página pública: só o cartão acima. Se houver login de dono, pergunta
-// ao servidor se é o administrador — quem decide é o servidor
-// (authAdmin); sem login ou dono comum, nada mais aparece.
-(async function () {
-  var token = getToken('mf_token');
-  if (!token) return;
-  var data;
-  try { data = await api('/api/admin/home-sections', { token: token }); }
-  catch (e) { return; } // 401/403: não é admin, página fica só pública
-  var box = document.getElementById('adminSections');
-  (data.sections || []).forEach(function (s) {
-    var card = document.createElement('div'); card.className = 'card';
-    var h = document.createElement('h2'); h.textContent = s.title; card.appendChild(h);
-    var p = document.createElement('p'); if (s.muted) p.className = 'muted'; p.textContent = s.text; card.appendChild(p);
+// Página pública: só o cartão "Para o restaurante". Mas quem já está
+// logado NUNCA pode parecer deslogado ao voltar para cá (era o que
+// acontecia ao clicar "Voltar" no painel da equipe): a sessão salva
+// é conferida no servidor e mostrada claramente, com o caminho de
+// volta. Navegar não apaga token nenhum; só "Sair" desloga, e só
+// daquela conta (dono, equipe e cliente são sessões separadas).
+(function () {
+  var sessionCard = document.getElementById('sessionCard');
+  var sessionBody = document.getElementById('sessionBody');
+  var restaurantCard = document.getElementById('restaurantCard');
+
+  function addSession(text, links) {
+    var p = document.createElement('p'); p.textContent = text; sessionBody.appendChild(p);
     var row = document.createElement('div'); row.className = 'row';
-    (s.links || []).forEach(function (l) {
-      var a = document.createElement('a'); a.href = l.href;
-      var b = document.createElement('button'); if (!l.primary) b.className = 'ghost'; b.textContent = l.label;
-      a.appendChild(b); row.appendChild(a);
+    links.forEach(function (l) {
+      if (l.href) {
+        var a = document.createElement('a'); a.href = l.href;
+        var b = document.createElement('button'); if (!l.primary) b.className = 'ghost'; b.textContent = l.label;
+        a.appendChild(b); row.appendChild(a);
+      } else {
+        var btn = document.createElement('button'); btn.className = 'ghost'; btn.textContent = l.label;
+        btn.onclick = l.onclick; row.appendChild(btn);
+      }
     });
-    card.appendChild(row); box.appendChild(card);
-  });
-  if (data.note) {
-    var note = document.createElement('p'); note.className = 'muted'; note.textContent = data.note;
-    box.appendChild(note);
+    sessionBody.appendChild(row);
+    sessionCard.hidden = false;
   }
+
+  // --- dono / administrador ---
+  async function checkOwner() {
+    var token = getToken('mf_token');
+    if (!token) return null;
+    var user = null, unconfirmed = false;
+    try { user = (await api('/api/auth/me', { token: token })).user; }
+    catch (e) {
+      if (e.status === 401) { setToken('mf_token', null); return null; } // expirado: limpa só o dono
+      unconfirmed = true; // sem rede: mantém a sessão salva, sem fingir que confirmou
+    }
+    var isAdmin = !!(user && user.role === 'admin');
+    var links = [{ href: '/dashboard.html', label: 'Meu painel', primary: true }];
+    if (isAdmin) links.push({ href: '/admin.html', label: 'Área do administrador' });
+    links.push({ label: 'Sair', onclick: function () { setToken('mf_token', null); location.reload(); } });
+    addSession(unconfirmed
+      ? 'Há uma sessão de dono salva neste aparelho, mas não consegui confirmar agora. Você não foi deslogado.'
+      : 'Conta de ' + (isAdmin ? 'administrador da plataforma' : 'dono de restaurante') + ': ' + user.email, links);
+    // Logado como dono, o cartão de "Entrar / Criar conta" some —
+    // senão parece que está deslogado.
+    restaurantCard.hidden = true;
+    return user || { role: 'unknown' };
+  }
+
+  // --- equipe (PIN do painel, uma sessão por restaurante) ---
+  async function checkStaff() {
+    var entries = mfStaffEntries();
+    var seen = {};
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var restaurant = null, unconfirmed = false;
+      try { restaurant = (await api('/api/staff/me', { token: entry.token })).restaurant; }
+      catch (e) {
+        if (e.status === 401) { try { localStorage.removeItem(entry.key); } catch (err) {} continue; }
+        unconfirmed = true;
+      }
+      var slug = (restaurant && restaurant.slug) || entry.slug;
+      if (!slug || seen[slug]) continue;
+      seen[slug] = true;
+      // Migra a chave antiga única para a chave deste restaurante.
+      if (entry.key === 'mf_staff' && restaurant) {
+        try { localStorage.setItem(mfStaffKey(slug), entry.token); localStorage.removeItem('mf_staff'); } catch (e) {}
+      }
+      (function (slug, name, unconfirmed, token) {
+        addSession(unconfirmed
+          ? 'Há uma sessão do painel da equipe salva neste aparelho, mas não consegui confirmar agora. Você não foi deslogado.'
+          : 'Painel da equipe — ' + name + ': você continua logado, sem precisar do PIN de novo.',
+        [
+          { href: '/painel.html?r=' + encodeURIComponent(slug), label: 'Voltar ao painel da equipe', primary: true },
+          { label: 'Sair do painel', onclick: function () {
+              // Só esta sessão da equipe; dono e cliente ficam intactos.
+              try {
+                localStorage.removeItem(mfStaffKey(slug));
+                // Chave antiga única: só se for o MESMO token desta sessão.
+                if (localStorage.getItem('mf_staff') === token) localStorage.removeItem('mf_staff');
+              } catch (e) {}
+              location.reload();
+            } },
+        ]);
+      })(slug, (restaurant && restaurant.name) || slug, unconfirmed, entry.token);
+    }
+  }
+
+  // --- seções internas: só o servidor entrega, só para o admin ---
+  async function loadAdminSections(user) {
+    var token = getToken('mf_token');
+    if (!token || (user && user.role !== 'admin' && user.role !== 'unknown')) return;
+    var data;
+    try { data = await api('/api/admin/home-sections', { token: token }); }
+    catch (e) { return; } // 401/403: não é admin, página fica só pública
+    var box = document.getElementById('adminSections');
+    (data.sections || []).forEach(function (s) {
+      var card = document.createElement('div'); card.className = 'card';
+      var h = document.createElement('h2'); h.textContent = s.title; card.appendChild(h);
+      var p = document.createElement('p'); if (s.muted) p.className = 'muted'; p.textContent = s.text; card.appendChild(p);
+      var row = document.createElement('div'); row.className = 'row';
+      (s.links || []).forEach(function (l) {
+        var a = document.createElement('a'); a.href = l.href;
+        var b = document.createElement('button'); if (!l.primary) b.className = 'ghost'; b.textContent = l.label;
+        a.appendChild(b); row.appendChild(a);
+      });
+      card.appendChild(row); box.appendChild(card);
+    });
+    if (data.note) {
+      var note = document.createElement('p'); note.className = 'muted'; note.textContent = data.note;
+      box.appendChild(note);
+    }
+  }
+
+  (async function () {
+    var user = await checkOwner();
+    await checkStaff();
+    await loadAdminSections(user);
+  })();
 })();
 if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); }); }
 </script></body></html>

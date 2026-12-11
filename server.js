@@ -1028,6 +1028,15 @@ app.patch('/api/restaurants/:id/orders/:orderId', authOwner, (req, res) => {
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso.' });
   updateOrderStatus(req, res, id);
 });
+// Sessão da equipe: confirma (no servidor) que o token do PIN ainda
+// vale e diz de qual restaurante ele é — sem devolver pedido nenhum.
+// É o que a página inicial usa para mostrar "continua logado no
+// painel" e o botão de voltar ao painel sem pedir o PIN de novo.
+app.get('/api/staff/me', authStaffOrOwner, (req, res) => {
+  const r = db.prepare('SELECT id, slug, name, mode FROM restaurants WHERE id=?').get(Number(req.staff.restaurant_id));
+  if (!r) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
+  res.json({ restaurant: r });
+});
 // Versão da equipe (token staff) para listar/atualizar pedidos:
 app.get('/api/staff/orders', authStaffOrOwner, (req, res) => {
   const id = Number(req.staff.restaurant_id);

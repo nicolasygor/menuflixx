@@ -3,7 +3,7 @@
 <div class="card" id="loginCard"><label>PIN da equipe</label><input id="pin" inputmode="numeric" type="password" placeholder="PIN criado pelo dono do restaurante">
 <button id="enter">Entrar no painel</button><p id="msg" class="muted"></p></div>
 <div id="panel" style="display:none">
-<div class="row"><button class="ghost" onclick="setToken('mf_staff',null);location.reload()">Sair</button><button class="ghost" id="soundBtn">🔔 Ativar som</button><button class="ghost" id="pushBtn">🔔 Ativar notificações</button><span id="count" class="badge"></span></div>
+<div class="row"><button class="ghost" onclick="staffLogout()">Sair</button><button class="ghost" id="soundBtn">🔔 Ativar som</button><button class="ghost" id="pushBtn">🔔 Ativar notificações</button><span id="count" class="badge"></span></div>
 <div class="stafftabs" id="tabs">
 <button class="chip active" data-filter="all">Todos <span class="tabcount" id="c-all">0</span></button>
 <button class="chip" data-filter="order">Pedidos <span class="tabcount" id="c-order">0</span></button>
@@ -15,10 +15,30 @@
 <div id="tablesummary" class="muted"></div>
 <div class="row"><button id="attendAll">Atender todos os abertos</button><button id="clearAttended" class="ghost" style="display:none">Limpar atendidos de hoje</button></div>
 <div id="orders"></div></div>
-<p><a href="/">← Voltar</a></p></div>
+<p><a href="/" onclick="event.preventDefault();mfGoBack(getToken('mf_token')?'/dashboard.html':'/')">← Voltar</a></p></div>
 <div id="confirmModal" class="confirm-overlay" hidden><div class="confirm-card"><p id="confirmText"></p><div class="confirm-actions"><button id="confirmCancel" class="ghost">Cancelar</button><button id="confirmOk">Confirmar</button></div></div></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r');
+// Sessão da equipe DESTE restaurante (chave própria por slug): navegar
+// ("Voltar") não apaga nada; só "Sair" desloga, e só deste painel.
+const staffKey=slug?mfStaffKey(slug):'mf_staff';
+let staffTokenValue='';
+try{staffTokenValue=localStorage.getItem(staffKey)||'';}catch(e){}
+function staffToken(){return staffTokenValue;}
+function setStaffToken(v){
+ const old=staffTokenValue;
+ staffTokenValue=v||'';
+ try{
+  if(v) localStorage.setItem(staffKey,v);
+  else{
+   localStorage.removeItem(staffKey);
+   // Chave antiga única: só remove se for o MESMO token (a sessão de
+   // outro restaurante nunca é apagada daqui).
+   if(old&&localStorage.getItem('mf_staff')===old) localStorage.removeItem('mf_staff');
+  }
+ }catch(e){}
+}
+function staffLogout(){setStaffToken(null); location.reload();}
 let filter='all';
 let orders=[];
 let restaurantName='';
@@ -71,17 +91,17 @@ $('#pushBtn').onclick=async()=>{
   if(sub){
    const endpoint=sub.endpoint;
    await sub.unsubscribe();
-   try{await api('/api/staff/push/unsubscribe',{method:'POST',token:getToken('mf_staff'),body:{endpoint}});}catch(e){}
+   try{await api('/api/staff/push/unsubscribe',{method:'POST',token:staffToken(),body:{endpoint}});}catch(e){}
    updatePushBtn(); return;
   }
-  const st=await api('/api/staff/push/status',{token:getToken('mf_staff')});
+  const st=await api('/api/staff/push/status',{token:staffToken()});
   if(!st.configured){alert('Notificações ainda não configuradas no servidor. O dono precisa definir as chaves VAPID no Railway.'); return;}
   const perm=await Notification.requestPermission();
   if(perm!=='granted'){updatePushBtn(); return;}
   const key=await api('/api/public/push-key');
   const reg=await navigator.serviceWorker.ready;
   const newSub=await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:urlB64ToUint8Array(key.publicKey)});
-  await api('/api/staff/push/subscribe',{method:'POST',token:getToken('mf_staff'),body:{subscription:newSub.toJSON()}});
+  await api('/api/staff/push/subscribe',{method:'POST',token:staffToken(),body:{subscription:newSub.toJSON()}});
   updatePushBtn();
  }catch(e){alert(e.message||'Não foi possível ativar as notificações.');}
 };
@@ -149,14 +169,14 @@ function render(){
     :`<button class="ghost" onclick="archiveOrder(${o.id})">📁 Arquivar</button>`;
   return `<div class="card ordercard ${isOpen(o)?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge status-badge status-${esc(o.status)} ${isOpen(o)?'badge-open':'badge-done'}">${esc(STATUS_LABEL[o.status]||o.status)}</span></div>${cust}${hist?`<div class="muted trackhist">${esc(hist)}</div>`:''}${rateNote}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${track&&o.track_token?`<a href="/acompanhar.html?r=${esc(slug)}&pedido=${o.id}&t=${esc(o.track_token)}" target="_blank">🔗 Acompanhar pedido</a>`:''}${actions?`<div class="order-actions">${actions}</div>`:''}</div>`;}).join('')||emptyHtml();
 }
-async function load(){try{const d=await api('/api/staff/orders',{token:getToken('mf_staff')});
+async function load(){try{const d=await api('/api/staff/orders',{token:staffToken()});
  $('#loginCard').style.display='none'; $('#panel').style.display='block';
  const newOpen=(d.orders||[]).filter(o=>o.status==='open'&&!knownOpenIds.has(o.id));
  if(!firstLoad&&newOpen.length) beep();
  orders=d.orders||[]; knownOpenIds=new Set(orders.filter(o=>o.status==='open').map(o=>o.id)); firstLoad=false; render();
-}catch(e){$('#loginCard').style.display='block'; $('#panel').style.display='none';}}
-async function attend(id){await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:'attended'}}); load();}
-async function advance(id,status){await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status}}); load();}
+}catch(e){if(e.status===401) setStaffToken(null); $('#loginCard').style.display='block'; $('#panel').style.display='none'; if(e.status&&e.status!==401) $('#msg').textContent='Não consegui carregar agora. Você continua logado neste painel — tente de novo em instantes.';}}
+async function attend(id){await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body:{status:'attended'}}); load();}
+async function advance(id,status){await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body:{status}}); load();}
 // Arquivar pedido já finalizado (atendido/entregue/cancelado), com
 // confirmação. Não apaga de verdade: o pedido some do painel, mas
 // continua no banco e no relatório do mês. Pedido aberto nunca mostra
@@ -180,15 +200,51 @@ $('#confirmCancel').onclick=()=>closeConfirm(false);
 $('#confirmOk').onclick=()=>closeConfirm(true);
 $('#confirmModal').addEventListener('click',e=>{if(e.target.id==='confirmModal') closeConfirm(false);});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#confirmModal').hidden) closeConfirm(false);});
-async function archiveOrder(id){if(!(await askConfirm('Arquivar este pedido? Ele some do painel, mas continua no relatório.')))return; try{await api('/api/staff/orders/'+id+'/archive',{method:'POST',token:getToken('mf_staff')}); load();}catch(e){alert(e.message);}}
+async function archiveOrder(id){if(!(await askConfirm('Arquivar este pedido? Ele some do painel, mas continua no relatório.')))return; try{await api('/api/staff/orders/'+id+'/archive',{method:'POST',token:staffToken()}); load();}catch(e){alert(e.message);}}
 // "Limpar atendidos de hoje": arquiva só os finalizados de hoje.
-$('#clearAttended').onclick=async()=>{const today=new Date().toISOString().slice(0,10); const n=orders.filter(o=>!isOpen(o)&&String(o.created_at||'').slice(0,10)===today).length; if(!n)return; if(!(await askConfirm('Arquivar os '+n+' pedidos atendidos de hoje? Eles somem do painel, mas continuam no relatório do mês.')))return; try{await api('/api/staff/orders/archive-today',{method:'POST',token:getToken('mf_staff')}); load();}catch(e){alert(e.message);}};
+$('#clearAttended').onclick=async()=>{const today=new Date().toISOString().slice(0,10); const n=orders.filter(o=>!isOpen(o)&&String(o.created_at||'').slice(0,10)===today).length; if(!n)return; if(!(await askConfirm('Arquivar os '+n+' pedidos atendidos de hoje? Eles somem do painel, mas continuam no relatório do mês.')))return; try{await api('/api/staff/orders/archive-today',{method:'POST',token:staffToken()}); load();}catch(e){alert(e.message);}};
 $('#attendAll').onclick=async()=>{const ids=visibleOrders().filter(o=>isOpen(o)).map(o=>o.id);
  for(const id of ids){const o=orders.find(x=>x.id===id); if(!o) continue;
   const st=(restaurantMode==='delivery'&&o.type==='delivery'&&NEXT_STEP[o.status])?NEXT_STEP[o.status]:'attended';
-  try{await api('/api/staff/orders/'+id,{method:'PATCH',token:getToken('mf_staff'),body:{status:st}});}catch(e){}} load();};
+  try{await api('/api/staff/orders/'+id,{method:'PATCH',token:staffToken(),body:{status:st}});}catch(e){}} load();};
 async function loadLogo(){try{const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name||restaurantName; restaurantMode=d.restaurant.mode||'mesa'; render(); if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;} if(d.restaurant.logo_url){const l=$('#plogo'); l.src=d.restaurant.logo_url; l.hidden=false;}}catch(e){}}
-$('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setToken('mf_staff',d.token); restaurantName=d.restaurant.name; $('#title').textContent='Painel — '+d.restaurant.name; loadLogo(); load();}catch(e){$('#msg').textContent=e.message;}};
-if(getToken('mf_staff')){loadLogo(); load();}
-setInterval(()=>{if(getToken('mf_staff')) load();},4000);
+$('#enter').onclick=async()=>{try{const d=await api('/api/public/r/'+slug+'/staff-login',{method:'POST',body:{pin:$('#pin').value}}); setStaffToken(d.token); restaurantName=d.restaurant.name; $('#title').textContent='Painel — '+d.restaurant.name; loadLogo(); load();}catch(e){$('#msg').textContent=e.message;}};
+// Ao abrir (ou voltar) ao painel: se há sessão válida DESTE
+// restaurante, entra direto, sem pedir o PIN de novo. A chave antiga
+// única (mf_staff) é validada no servidor e migrada para a chave do
+// restaurante certo — se for de outro restaurante, ela é preservada
+// lá e aqui pede o PIN deste restaurante, sem apagar a outra sessão.
+async function restoreStaff(){
+ loadLogo();
+ let token=staffToken();
+ let fromLegacy=false;
+ if(!token){try{token=localStorage.getItem('mf_staff')||''; fromLegacy=!!token;}catch(e){}}
+ if(!token) return;
+ try{
+  const me=await api('/api/staff/me',{token});
+  const r=me.restaurant||{};
+  if(r.slug&&slug&&r.slug!==slug){
+   try{localStorage.setItem(mfStaffKey(r.slug),token); if(localStorage.getItem('mf_staff')===token) localStorage.removeItem('mf_staff');}catch(e){}
+   if(!fromLegacy) setStaffToken(null);
+   $('#loginCard').style.display='block'; $('#panel').style.display='none';
+   $('#msg').textContent='Você está logado no painel de '+r.name+'. Para este restaurante, informe o PIN da equipe.';
+   return;
+  }
+  if(fromLegacy){setStaffToken(token); try{if(localStorage.getItem('mf_staff')===token) localStorage.removeItem('mf_staff');}catch(e){}}
+  if(r.name){restaurantName=r.name; $('#title').textContent='Painel — '+r.name;}
+  load();
+ }catch(e){
+  if(e.status===401){
+   // Token inválido/expirado: limpa só ele. "Voltar" nunca faz isso.
+   if(fromLegacy){try{if(localStorage.getItem('mf_staff')===token) localStorage.removeItem('mf_staff');}catch(err){}}
+   else setStaffToken(null);
+  }else if(token){
+   // Sem rede/servidor fora: mantém a sessão salva e tenta carregar.
+   if(fromLegacy) staffTokenValue=token;
+   load();
+  }
+ }
+}
+restoreStaff();
+setInterval(()=>{if(staffToken()) load();},4000);
 </script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

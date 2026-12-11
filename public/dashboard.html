@@ -28,7 +28,7 @@
 <button id="create">Criar restaurante</button></div>
 <div class="rep-btns"><button class="ghost" onclick="expandAllRestaurants()">Expandir todos</button><button class="ghost" onclick="collapseAllRestaurants()">Recolher todos</button></div>
 <div id="mine"></div>
-<p><a href="/">← Voltar</a> · <button class="ghost" onclick="setToken('mf_token',null);location.href='/auth.html'">Sair</button></p></div>
+<p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <button class="ghost" onclick="setToken('mf_token',null);location.href='/auth.html'">Sair</button></p></div>
 <script src="/app.js"></script><script>
 const token=getToken('mf_token'); if(!token) location.href='/auth.html';
 function strongPinClient(p){if(!/^\d{6,12}$/.test(p))return false; if(/^(\d)\1+$/.test(p))return false; let a=true,d=true; for(let i=1;i<p.length;i++){if(Number(p[i])!==(Number(p[i-1])+1)%10)a=false; if(Number(p[i])!==(Number(p[i-1])+9)%10)d=false;} if(a||d)return false; for(let l=1;l<=p.length/2;l++){if(p.length%l===0&&p.slice(0,l).repeat(p.length/l)===p)return false;} return true;}

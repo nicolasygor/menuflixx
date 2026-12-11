@@ -4,7 +4,7 @@
 <label>Senha (mín. 8 caracteres)</label><input id="pass" type="password">
 <div class="row"><button id="login">Entrar</button><button id="signup" class="ghost">Criar conta</button></div>
 <p id="msg" class="muted"></p></div>
-<p><a href="/">← Voltar</a> · <a href="/privacidade.html">Privacidade</a></p></div>
+<p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <a href="/privacidade.html">Privacidade</a></p></div>
 <script src="/app.js"></script><script>
 async function go(mode){const email=$('#email').value, password=$('#pass').value;
  try{const d=await api(mode==='login'?'/api/auth/login':'/api/auth/signup',{method:'POST',body:{email,password}}); setToken('mf_token',d.token); location.href='/dashboard.html';}
