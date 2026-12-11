@@ -215,6 +215,8 @@ body.delivery .confirm-card{background:#1e1a16;border-color:#3a3226}
 /* Nobre Smash — experiência estilo app de delivery (SÓ nobre-smash).
    O gate é body.app-delivery, aplicado em cardapio.html apenas quando
    slug==='nobre-smash'. Bar do Rubinho e outros restaurantes não mudam. */
+body.app-delivery .menu-title h1{display:none}
+body.app-delivery .app-slogan{display:none}
 body.app-delivery .menu-header{padding:24px 16px 10px;background:linear-gradient(180deg,#241a12 0%,#0d0b09 70%)}
 body.app-delivery .rlogo{max-width:250px;max-height:140px;margin:0 auto 6px}
 body.app-delivery .menu-title h1{font-size:30px;letter-spacing:.5px}
