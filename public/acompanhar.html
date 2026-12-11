@@ -9,6 +9,9 @@
     <div class="steps" id="steps"></div>
     <p id="eta" class="muted"></p>
   </div>
+  <div class="card" id="rateCard" hidden>
+    <div id="rateBox"></div>
+  </div>
   <div class="card">
     <h3>Seu pedido</h3>
     <div id="cust" class="delivery-info"></div>
@@ -33,6 +36,55 @@ const STEPS=[
  {s:'entregue',label:'Entregue',sub:'Pedido entregue. Bom apetite!'},
 ];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Confirmação de entrega + avaliação (só delivery, só pedido entregue).
+// O load() roda a cada 5s: o formulário só é reconstruído quando o estado
+// muda (rateKey), para não apagar as estrelas/comentário enquanto o
+// cliente digita.
+let rateKey='', selectedStars=0, rateMsg='';
+function starsText(n){return '★'.repeat(n)+'☆'.repeat(5-n);}
+function paintStars(){
+  document.querySelectorAll('#rateBox .star-btn').forEach(b=>{
+    b.textContent=Number(b.dataset.n)<=selectedStars?'★':'☆';
+    b.classList.toggle('on',Number(b.dataset.n)<=selectedStars);
+  });
+}
+function setStars(n){selectedStars=n; paintStars();}
+async function confirmDelivery(){
+  const b=document.getElementById('confirmBtn'); if(b) b.disabled=true;
+  try{await api('/api/public/r/'+slug+'/orders/'+orderId+'/confirm?t='+encodeURIComponent(token||''),{method:'POST'}); rateKey=''; await load();}
+  catch(e){rateMsg='Não consegui confirmar: '+e.message; renderRateBox();}
+}
+async function submitRating(){
+  if(!selectedStars){rateMsg='Escolha de 1 a 5 estrelas.'; renderRateBox(); return;}
+  const comment=(document.getElementById('rateComment')||{}).value||'';
+  try{await api('/api/public/r/'+slug+'/orders/'+orderId+'/rate?t='+encodeURIComponent(token||''),{method:'POST',body:{stars:selectedStars,comment}}); rateKey=''; await load();}
+  catch(e){rateMsg='Não consegui enviar a avaliação: '+e.message; renderRateBox();}
+}
+let lastOrder=null;
+function renderRateBox(){
+  const o=lastOrder; const box=document.getElementById('rateBox'); const card=document.getElementById('rateCard');
+  if(!o||o.status!=='entregue'){card.hidden=true; return;}
+  card.hidden=false;
+  if(o.rating){
+    box.innerHTML=`<h3>Obrigado pela avaliação! 🙏</h3><p class="stars-big">${starsText(o.rating.stars)}</p>${o.rating.comment?`<p>“${esc(o.rating.comment)}”</p>`:''}<p class="muted">Sua avaliação ajuda o restaurante a melhorar.</p>`;
+    return;
+  }
+  if(!o.delivery_confirmed){
+    box.innerHTML=`<h3>Seu pedido chegou?</h3><p class="muted">Confirme o recebimento para avaliar o pedido.</p><button id="confirmBtn" onclick="confirmDelivery()">✅ Confirmar recebimento</button>${rateMsg?`<p class="muted">${esc(rateMsg)}</p>`:''}`;
+    return;
+  }
+  box.innerHTML=`<h3>Como foi seu pedido?</h3><p class="muted">Avalie de 1 a 5 estrelas — o comentário é opcional.</p>
+   <div class="rate-stars">${[1,2,3,4,5].map(n=>`<button type="button" class="star-btn" data-n="${n}" onclick="setStars(${n})">☆</button>`).join('')}</div>
+   <textarea id="rateComment" rows="3" placeholder="Conte como foi (opcional)"></textarea>
+   <button onclick="submitRating()">Enviar avaliação</button>${rateMsg?`<p class="muted">${esc(rateMsg)}</p>`:''}`;
+  paintStars();
+}
+function renderRate(o){
+  lastOrder=o;
+  const key=o.status+'|'+(o.delivery_confirmed?'1':'0')+'|'+(o.rating?o.rating.stars:'');
+  if(key===rateKey) return;
+  rateKey=key; rateMsg=''; renderRateBox();
+}
 function fmtTime(s){if(!s) return ''; const d=new Date(String(s).replace(' ','T')+'Z'); if(!isNaN(d)) return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); return String(s).slice(11,16);}
 function histTime(hist,status){const h=(hist||[]).find(x=>x.status===status); return h?fmtTime(h.created_at):'';}
 async function load(){
@@ -59,6 +111,7 @@ async function load(){
       return `<div class="step ${cls}"><span class="dot">${i<doneIdx?'✓':(i+1)}</span><span>${esc(st.label)}${t?` <small>${t}</small>`:''}</span></div>`;
     }).join('');
   $('#eta').textContent=cancelled?'':(o.status==='entregue'?'Obrigado pela preferência!':'Atualizando sozinho a cada 5 segundos.');
+  renderRate(o);
   $('#cust').innerHTML=`<b>${esc(o.customer_name||'')}</b><br>📍 ${esc(o.customer_address||'')}<br>💳 ${esc(o.payment_method||'')}`;
   $('#items').innerHTML=(o.items||[]).map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('');
   $('#total').textContent='Total: '+BRL(o.total_cents);

@@ -72,10 +72,17 @@ function render(){
   const track=o.type==='delivery';
   const next=track?NEXT_STEP[o.status]:null;
   const hist=(o.history||[]).filter(h=>h.status!=='open').map(h=>(STATUS_LABEL[h.status]||h.status)+' '+fmtTime(h.created_at)).join(' · ');
+  // Confirmação de entrega e avaliação (só delivery, só pedido entregue):
+  // mostra se o cliente confirmou e quantas estrelas deu, com o comentário.
+  const rateNote=isDel&&o.status==='entregue'
+    ?(o.rating
+      ?`<div class="rate-note">⭐ ${'★'.repeat(o.rating.stars)}${'☆'.repeat(5-o.rating.stars)} (${o.rating.stars}/5)${o.rating.comment?` — “${esc(o.rating.comment)}”`:''}</div>`
+      :`<div class="muted rate-note">${o.delivery_confirmed?'✅ Entrega confirmada pelo cliente — aguardando avaliação.':'⏳ Entregue — aguardando confirmação do cliente.'}</div>`)
+    :'';
   const actions=isOpen(o)?(track
     ?`${next?`<button onclick="advance(${o.id},'${next}')">✓ ${NEXT_LABEL[next]}</button>`:''}<button class="ghost" onclick="advance(${o.id},'cancelado')">Cancelar pedido</button>`
     :`<button onclick="attend(${o.id})">Marcar como atendido</button>`):'';
-  return `<div class="card ordercard ${isOpen(o)?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge ${isOpen(o)?'badge-open':'badge-done'}">${esc(STATUS_LABEL[o.status]||o.status)}</span></div>${cust}${hist?`<div class="muted trackhist">${esc(hist)}</div>`:''}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${track&&o.track_token?`<a href="/acompanhar.html?r=${esc(slug)}&pedido=${o.id}&t=${esc(o.track_token)}" target="_blank">🔗 Acompanhar pedido</a>`:''}${actions}</div>`;}).join('')||'<p class="muted">Nenhum item nesta aba.</p>';
+  return `<div class="card ordercard ${isOpen(o)?'open':'done'}"><div class="orderhead"><span class="mesabig">${isDel?'🚴 Delivery':esc(o.table_label)}</span><span class="badge ${TYPE_CLASS[o.type]||''}">${TYPE_LABEL[o.type]||esc(o.type)}</span><span class="ordertime">${fmtTime(o.created_at)}</span><span class="badge ${isOpen(o)?'badge-open':'badge-done'}">${esc(STATUS_LABEL[o.status]||o.status)}</span></div>${cust}${hist?`<div class="muted trackhist">${esc(hist)}</div>`:''}${rateNote}<div class="orderitems">${o.items.map(i=>`<div class="orderitem"><span>${i.qty}x ${esc(i.name)}</span><span>${BRL(i.price_cents*i.qty)}</span></div>`).join('')||'<span class="muted">—</span>'}</div><div class="ordertotal">Total: ${BRL(o.total_cents)}</div>${isDel&&o.customer_phone?`<a href="${waLink(o)}" target="_blank"><button class="wa-btn">Confirmar no WhatsApp</button></a>`:''}${track&&o.track_token?`<a href="/acompanhar.html?r=${esc(slug)}&pedido=${o.id}&t=${esc(o.track_token)}" target="_blank">🔗 Acompanhar pedido</a>`:''}${actions}</div>`;}).join('')||'<p class="muted">Nenhum item nesta aba.</p>';
 }
 async function load(){try{const d=await api('/api/staff/orders',{token:getToken('mf_staff')});
  $('#loginCard').style.display='none'; $('#panel').style.display='block';

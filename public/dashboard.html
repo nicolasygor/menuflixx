@@ -75,6 +75,7 @@ async function loadReport(rid,period,from,to){reportPeriod[rid]=period;
    <div class="rep-stat"><b>${BRL(t.avg_ticket_cents)}</b><span>Ticket médio</span></div>
    <div class="rep-stat"><b>${t.cancelled}</b><span>Cancelados</span></div></div>
   <p class="muted">${fmtDay(rep.from)} a ${fmtDay(rep.to)}${t.calls||t.bills?` · Chamar garçom: ${t.calls} · Pedir a conta: ${t.bills}`:''}</p>
+  ${(()=>{const rt=rep.ratings||{count:0,avg:null,distribution:{}}; if(!rt.count) return '<h4>Avaliações</h4><p class="muted">Nenhuma avaliação de cliente neste período.</p>'; const dist=[5,4,3,2,1].map(s=>`${s}★: ${rt.distribution[s]||0}`).join(' · '); return `<h4>Avaliações</h4><p>⭐ Média <b>${Number(rt.avg).toLocaleString('pt-BR',{maximumFractionDigits:1})} / 5</b> em ${rt.count} avaliação(ões) — ${dist}</p>`;})()}
   <h4>Pedidos por dia</h4><div class="rep-bars">${dayBars}</div>
   <h4>Pratos mais vendidos</h4>${top}
   <h4>Horários de pico${peak?` — pico às ${fmtHour(peak.hour)} (${peak.orders} pedido(s))`:''}</h4><div class="rep-bars">${hourBars}</div>

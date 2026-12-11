@@ -132,3 +132,9 @@ body.delivery .rlogo{margin:0 auto 10px}
 .trackhist{font-size:12px;margin:6px 0}
 .ordercard .row-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .ordercard .row-actions button{flex:1}
+.rate-stars{display:flex;gap:6px;margin:10px 0}
+.rate-stars .star-btn{background:transparent;border:0;padding:4px;font-size:36px;line-height:1;color:#555;cursor:pointer}
+.rate-stars .star-btn.on{color:#f5b301}
+.stars-big{font-size:28px;color:#f5b301;letter-spacing:2px}
+#rateBox textarea{width:100%;box-sizing:border-box;margin:8px 0;border-radius:10px;padding:10px;background:#1c1c1c;color:#f5f2ea;border:1px solid #444;font-family:inherit}
+.rate-note{font-size:13px;margin:6px 0}

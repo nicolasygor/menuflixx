@@ -84,6 +84,16 @@ CREATE TABLE IF NOT EXISTS order_status_history (
   status TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Avaliação do cliente (só delivery, só pedido entregue, só uma por
+-- pedido). stars 1–5, comentário opcional.
+CREATE TABLE IF NOT EXISTS order_ratings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+  restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  stars INTEGER NOT NULL,
+  comment TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 -- Tráfego pago: uma linha por visita ao cardápio público, com a origem
 -- (UTM) da URL quando presente. Visita sem UTM vira 'direto'.
 CREATE TABLE IF NOT EXISTS menu_visits (
@@ -120,6 +130,7 @@ for (const [table, col, def] of [
   ['orders', 'customer_address', 'TEXT DEFAULT \'\''],
   ['orders', 'payment_method', 'TEXT DEFAULT \'\''],
   ['orders', 'track_token', 'TEXT DEFAULT \'\''],
+  ['orders', 'delivery_confirmed', 'INTEGER NOT NULL DEFAULT 0'],
   ['orders', 'utm_source', 'TEXT DEFAULT \'\''],
   ['orders', 'utm_medium', 'TEXT DEFAULT \'\''],
   ['orders', 'utm_campaign', 'TEXT DEFAULT \'\''],
@@ -272,7 +283,8 @@ function orderHistory(orderId) {
   return db.prepare('SELECT status, created_at FROM order_status_history WHERE order_id=? ORDER BY id').all(orderId);
 }
 function orderWithDetails(o) {
-  return { ...o, items: JSON.parse(o.items_json || '[]'), history: orderHistory(o.id) };
+  const rating = db.prepare('SELECT stars, comment, created_at FROM order_ratings WHERE order_id=?').get(o.id) || null;
+  return { ...o, delivery_confirmed: !!o.delivery_confirmed, rating, items: JSON.parse(o.items_json || '[]'), history: orderHistory(o.id) };
 }
 
 // ---------- auth: dono do restaurante ----------
@@ -537,6 +549,18 @@ app.get('/api/restaurants/:id/report', authOwner, (req, res) => {
   const totVisits = Object.values(visitsBySource).reduce((a, b) => a + b, 0);
   const totSpend = campaigns.reduce((a, c) => a + (c.spend_cents || 0), 0);
   traffic.total = trafficRow('total', totVisits, valid.length, revenue, totSpend);
+  // ---------- avaliações (só delivery) ----------
+  // Média de estrelas das avaliações feitas no período, com a
+  // distribuição de 1 a 5 estrelas. A avaliação é do pedido entregue,
+  // então a data usada é a da avaliação (created_at).
+  const ratingRows = db.prepare('SELECT stars FROM order_ratings WHERE restaurant_id=? AND date(created_at) BETWEEN ? AND ?').all(id, from, to);
+  const ratingDist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const rr of ratingRows) if (ratingDist[rr.stars] !== undefined) ratingDist[rr.stars] += 1;
+  const ratings = {
+    count: ratingRows.length,
+    avg: ratingRows.length ? Number((ratingRows.reduce((a, rr) => a + rr.stars, 0) / ratingRows.length).toFixed(1)) : null,
+    distribution: ratingDist,
+  };
   res.json({
     restaurant_id: id, from, to, period,
     totals: {
@@ -552,6 +576,7 @@ app.get('/api/restaurants/:id/report', authOwner, (req, res) => {
     by_hour: byHour,
     by_payment: Object.values(payMap).sort((a, b) => b.orders - a.orders),
     by_status: Object.entries(statusMap).map(([status, orders]) => ({ status, orders })),
+    ratings,
     traffic,
   });
 });
@@ -677,6 +702,44 @@ app.get('/api/public/r/:slug/orders/:orderId', (req, res) => {
     restaurant: { name: r.name, slug: r.slug, logo_url: r.logo_url, color_primary: r.color_primary, color_accent: r.color_accent, mode: r.mode },
     order: orderWithDetails(o),
   });
+});
+
+// ---------- confirmação de entrega e avaliação (só delivery) ----------
+// POST /api/public/r/:slug/orders/:orderId/confirm?t=<track_token>
+// POST /api/public/r/:slug/orders/:orderId/rate?t=<track_token>  {stars: 1-5, comment?}
+// Só pedido delivery com status 'entregue' e com o token certo do link
+// de acompanhamento. Pedido de mesa dá 404 (não tem acompanhamento);
+// token errado dá 403; pedido ainda não entregue dá 400. Avaliar é só
+// uma vez por pedido (segunda tentativa dá 409) e avaliar também marca
+// a entrega como confirmada — a confirmação é a própria avaliação, mas
+// o cliente pode confirmar primeiro e avaliar depois.
+function trackOrderForRating(req, res) {
+  const r = publicRestaurant(req.params.slug);
+  if (!r) { res.status(404).json({ error: 'Restaurante não encontrado.' }); return null; }
+  const o = db.prepare('SELECT * FROM orders WHERE id=? AND restaurant_id=?').get(Number(req.params.orderId), r.id);
+  if (!o || o.type !== 'delivery') { res.status(404).json({ error: 'Pedido não encontrado.' }); return null; }
+  const token = String(req.query.t || '');
+  if (!o.track_token || token !== o.track_token) { res.status(403).json({ error: 'Link de acompanhamento inválido.' }); return null; }
+  if (o.status !== 'entregue') { res.status(400).json({ error: 'Só dá para confirmar/avaliar depois que o pedido for entregue.' }); return null; }
+  return o;
+}
+app.post('/api/public/r/:slug/orders/:orderId/confirm', (req, res) => {
+  const o = trackOrderForRating(req, res);
+  if (!o) return;
+  db.prepare('UPDATE orders SET delivery_confirmed=1 WHERE id=?').run(o.id);
+  res.json({ ok: true, delivery_confirmed: true });
+});
+app.post('/api/public/r/:slug/orders/:orderId/rate', (req, res) => {
+  const o = trackOrderForRating(req, res);
+  if (!o) return;
+  const stars = Number((req.body || {}).stars);
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) return res.status(400).json({ error: 'Avalie de 1 a 5 estrelas.' });
+  const comment = String((req.body || {}).comment || '').trim().slice(0, 500);
+  const existing = db.prepare('SELECT id FROM order_ratings WHERE order_id=?').get(o.id);
+  if (existing) return res.status(409).json({ error: 'Este pedido já foi avaliado.' });
+  db.prepare('INSERT INTO order_ratings (order_id, restaurant_id, stars, comment) VALUES (?,?,?,?)').run(o.id, o.restaurant_id, stars, comment);
+  db.prepare('UPDATE orders SET delivery_confirmed=1 WHERE id=?').run(o.id);
+  res.json({ ok: true, stars, comment });
 });
 
 // ---------- admin (Nicolas, dono da plataforma) ----------
