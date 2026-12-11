@@ -50,6 +50,33 @@
 .create-toggle-row{display:flex;justify-content:flex-end;margin:14px 0}
 #createCard[hidden]{display:none}
 #createCard h2{margin-top:0}
+/* Chat de ajuda do MenuFlixx: ajudante genérico do painel do dono.
+   Não é o assistente pessoal de ninguém e não lê dados de restaurante. */
+body.platform .wrap{padding-bottom:112px}
+.help-fab{position:fixed;right:18px;bottom:18px;z-index:70;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.help-fab[hidden],.help-panel[hidden]{display:none!important}
+.help-panel{position:fixed;right:18px;bottom:82px;z-index:71;width:min(400px,calc(100vw - 24px));height:min(650px,calc(100dvh - 106px));display:flex;flex-direction:column;overflow:hidden;background:linear-gradient(180deg,#1b2722,#111815);border:1px solid rgba(201,164,92,.42);border-radius:22px;box-shadow:0 24px 60px rgba(0,0,0,.58);color:var(--pf-text)}
+.help-head{display:flex;align-items:flex-start;gap:12px;padding:16px 18px 12px;border-bottom:1px solid rgba(255,255,255,.09);background:radial-gradient(320px 120px at 100% 0,rgba(201,164,92,.2),transparent 65%)}
+.help-head h2{margin:0;font-size:19px}
+.help-head p{margin:3px 0 0;color:var(--pf-muted);font-size:13px;line-height:1.4}
+.help-close{margin-left:auto;flex:0 0 auto;width:38px;height:38px;padding:0!important}
+.help-messages{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth}
+.help-msg{max-width:88%;padding:11px 13px;border-radius:16px;line-height:1.45;font-size:14px;white-space:pre-line;overflow-wrap:anywhere}
+.help-msg.assistant{align-self:flex-start;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.09);border-bottom-left-radius:5px}
+.help-msg.user{align-self:flex-end;background:linear-gradient(135deg,var(--pf-accent-2),var(--pf-accent));color:var(--pf-accent-ink);font-weight:600;border-bottom-right-radius:5px}
+.help-quick{padding:10px 14px 4px;border-top:1px solid rgba(255,255,255,.08)}
+.help-quick p{margin:0 0 8px;color:var(--pf-muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.help-quick-list{display:flex;gap:7px;flex-wrap:wrap;max-height:112px;overflow-y:auto;padding-bottom:8px}
+body.platform .help-quick-list button{padding:7px 10px;font-size:12px;box-shadow:none;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.13);color:var(--pf-text)}
+body.platform .help-quick-list button:hover{background:rgba(201,164,92,.18);border-color:rgba(201,164,92,.45)}
+.help-personal{margin:4px 14px 10px;padding:11px 12px;border:1px solid rgba(201,164,92,.3);border-radius:15px;background:rgba(201,164,92,.08)}
+.help-personal p{margin:0 0 9px;color:var(--pf-muted);font-size:13px;line-height:1.4}
+.help-personal a{display:inline-block;padding:9px 14px;border-radius:999px;background:linear-gradient(135deg,var(--pf-accent-2),var(--pf-accent));color:var(--pf-accent-ink);font-weight:800;font-size:13px}
+.help-personal a:hover{text-decoration:none;filter:brightness(1.06)}
+.help-form{display:flex;gap:8px;padding:0 14px 14px}
+.help-form input{flex:1;min-width:0}
+body.platform .help-form button{flex:0 0 auto;padding:12px 16px}
+@media (max-width:640px){.help-fab{right:12px;bottom:12px}.help-panel{right:12px;bottom:74px;height:min(650px,calc(100dvh - 92px))}.help-msg{max-width:92%}}
 </style><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body class="platform"><div class="wrap"><header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div><h1>Meu restaurante</h1></header><p class="muted">Só você vê e edita o seu restaurante. Cada restaurante tem login, cardápio e painel próprios.</p>
 <div id="msg" class="muted"></div>
@@ -64,6 +91,23 @@
 <div class="rep-btns"><button class="ghost" onclick="expandAllRestaurants()">Expandir todos</button><button class="ghost" onclick="collapseAllRestaurants()">Recolher todos</button></div>
 <div id="mine"></div>
 <p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <button class="ghost" onclick="setToken('mf_token',null);location.href='/auth.html'">Sair</button></p></div>
+<button type="button" class="help-fab" id="helpFab" aria-expanded="false" aria-controls="helpPanel" hidden>💬 Ajuda / Assistente</button>
+<section class="help-panel" id="helpPanel" role="dialog" aria-modal="false" aria-labelledby="helpTitle" hidden>
+ <div class="help-head">
+  <div><h2 id="helpTitle">💬 Ajuda do MenuFlixx</h2><p>Tire dúvidas rápidas sobre como usar seu painel. Este ajudante é igual para todos os donos e não acessa os dados do seu restaurante.</p></div>
+  <button type="button" class="ghost help-close" id="helpClose" aria-label="Fechar ajuda">✕</button>
+ </div>
+ <div class="help-messages" id="helpMessages" aria-live="polite"></div>
+ <div class="help-quick"><p>Perguntas rápidas</p><div class="help-quick-list" id="helpQuick"></div></div>
+ <div class="help-personal">
+  <p>Quer pesquisar e conversar com um assistente só seu? Lá você cria a sua própria conta, separada do MenuFlixx.</p>
+  <a href="https://muse.ai" target="_blank" rel="noopener noreferrer">Quero um assistente pessoal ↗</a>
+ </div>
+ <form class="help-form" id="helpForm">
+  <input id="helpInput" type="text" autocomplete="off" maxlength="300" placeholder="Digite sua dúvida…" aria-label="Digite sua dúvida">
+  <button type="submit">Enviar</button>
+ </form>
+</section>
 <script src="/app.js"></script><script>
 const token=getToken('mf_token'); if(!token) location.href='/auth.html';
 function strongPinClient(p){if(!/^\d{6,12}$/.test(p))return false; if(/^(\d)\1+$/.test(p))return false; let a=true,d=true; for(let i=1;i<p.length;i++){if(Number(p[i])!==(Number(p[i-1])+1)%10)a=false; if(Number(p[i])!==(Number(p[i-1])+9)%10)d=false;} if(a||d)return false; for(let l=1;l<=p.length/2;l++){if(p.length%l===0&&p.slice(0,l).repeat(p.length/l)===p)return false;} return true;}
@@ -378,4 +422,107 @@ async function loadAdminSection(){
 }
 loadAdminSection();
 load().catch(e=>{$('#msg').textContent=e.message;});
+</script><script>
+// Chat de ajuda do MenuFlixx: respostas prontas e genéricas, iguais
+// para todos os donos. Ele não lê restaurante, pedido nem cliente de
+// ninguém e não inventa função: só explica o que já existe no painel.
+// O botão só aparece depois que o servidor confirma o login do dono.
+(function(){
+ const fab=document.getElementById('helpFab');
+ const panel=document.getElementById('helpPanel');
+ const closeBtn=document.getElementById('helpClose');
+ const messages=document.getElementById('helpMessages');
+ const quick=document.getElementById('helpQuick');
+ const form=document.getElementById('helpForm');
+ const input=document.getElementById('helpInput');
+ if(!fab||!panel||!closeBtn||!messages||!quick||!form||!input) return;
+
+ const topics=[
+  {id:'prato',label:'Como cadastrar um prato?',keywords:[['cadastrar prato',6],['adicionar prato',6],['novo prato',5],['criar prato',5],['editar prato',5],['excluir prato',5],['apagar prato',5],['produto',3],['item do cardapio',4],['prato',3],['preco do prato',4]],
+   answer:'Para cadastrar um prato:\n1. Abra o seu restaurante aqui no painel.\n2. Vá até “Adicionar prato”.\n3. Preencha nome, descrição, preço e categoria.\n4. Se quiser, escolha a foto da galeria/pasta do aparelho ou cole a URL da foto. Vídeo é só por URL.\n5. Toque em “Adicionar prato”.\n\nPara mudar depois, toque em “Editar” na lista de pratos. Para apagar, use “Excluir”.'},
+  {id:'visual',label:'Como trocar foto, logo e cores?',keywords:[['trocar foto',6],['foto do prato',6],['foto',4],['logo',5],['cores',5],['cor do cardapio',6],['fonte',5],['letra',4],['visual',5],['tema',4],['imagem',4],['galeria',4]],
+   answer:'Para logo, cores e letra:\n1. No seu restaurante, toque em “🎨 Editar visual — logo, cores e fonte”.\n2. Escolha a logo da galeria/pasta do aparelho ou cole a URL da imagem.\n3. Ajuste as cores e a fonte e confira a prévia.\n4. Toque em “Salvar alterações”. Nada muda para o cliente antes de salvar.\n\nPara a foto de um prato, use “Adicionar prato” ou “Editar” e escolha a foto da galeria/pasta ou cole a URL. Depois salve o prato.'},
+  {id:'pin',label:'Como funciona o PIN da equipe?',keywords:[['pin',7],['senha da equipe',7],['senha da cozinha',7],['equipe',3],['cozinha entrar',5],['abrir o painel da equipe',5]],
+   answer:'O PIN é a senha que a equipe usa para abrir o “Painel da equipe”. Ele é separado do seu login de dono.\n\nEle tem de 6 a 12 dígitos, sem sequência óbvia nem repetição, e é criado junto com o restaurante. Passe o PIN só para a sua equipe.\n\nPara trocar ou definir um novo: toque em “🎨 Editar visual”, preencha “PIN da equipe” e salve. Se deixar esse campo em branco, o PIN atual continua. Se esqueceu o PIN, estando logado como dono você pode definir um novo ali.'},
+  {id:'compartilhar',label:'Como compartilhar o cardápio?',keywords:[['compartilhar',6],['link do cardapio',6],['link do cliente',6],['qr',6],['qr code',7],['qrcode',7],['divulgar',4],['enviar o cardapio',5],['mesa 01',4],['link',3]],
+   answer:'No cartão do seu restaurante aqui no painel, copie o “Link do cliente” e envie para os clientes, por exemplo no WhatsApp ou no Instagram.\n\nEm restaurante com mesas, o link termina com “mesa=01”. Para outra mesa, troque só o número no fim: mesa=02, mesa=03 e assim por diante.\n\nPara QR Code: o MenuFlixx ainda não gera o QR dentro do painel. Use o link exato do cliente em um gerador de QR Code para imprimir e teste o código antes de colocar na mesa.'},
+  {id:'pedidos',label:'Como ver os pedidos?',keywords:[['ver pedidos',7],['ver os pedidos',7],['onde vejo pedido',7],['pedidos chegam',5],['pedido novo',4],['painel da equipe',5],['notificacao de pedido',5],['chamar garcom',4],['pedir a conta',4],['pedidos',3]],
+   answer:'Abra o “Painel da equipe” no cartão do seu restaurante e entre com o PIN da equipe. Os pedidos aparecem ali e a tela atualiza sozinha a cada 4 segundos.\n\nUse as abas para separar pedidos abertos, delivery e atendidos. Em restaurante com mesas, também aparecem “Chamar garçom” e “Pedir a conta”.\n\nNo painel da equipe dá para ativar som e notificações, quando o aparelho permite. Pedido já finalizado pode ser arquivado: ele some do painel, mas continua no relatório.'},
+  {id:'delivery',label:'Como funciona o delivery?',keywords:[['delivery',6],['entrega',4],['entregador',4],['confirmar no whatsapp',6],['acompanhar pedido',5],['status do pedido',5],['pagamento na entrega',5]],
+   answer:'O tipo delivery é escolhido quando o restaurante é criado e não pode ser trocado depois.\n\nO cliente escolhe os itens e informa nome, WhatsApp, endereço e forma de pagamento: Pix, cartão na entrega ou dinheiro. O MenuFlixx registra a escolha, mas não cobra o pagamento dentro do sistema.\n\nO pedido cai no “Painel da equipe”. Ali você pode confirmar com o cliente no WhatsApp e avançar o status: recebido → preparando → pronto → saiu para entrega → entregue. O cliente recebe um link para acompanhar e pode avaliar depois da entrega.'},
+  {id:'oferta',label:'Como colocar uma oferta?',keywords:[['oferta',6],['promocao',6],['desconto',5],['preco promocional',6],['preco em oferta',7]],
+   answer:'Em “Adicionar prato” ou ao tocar em “Editar” em um prato, preencha o preço normal e o campo “Preço em oferta”. O preço em oferta precisa ser menor que o preço normal. Depois salve.\n\nO cliente passa a ver e pagar o preço em oferta. Para encerrar, edite o prato, apague o campo “Preço em oferta” e salve. Ainda não há data automática para começar ou terminar a oferta.'},
+  {id:'relatorios',label:'Como ver relatórios e vendas?',keywords:[['relatorio',6],['relatorios',6],['vendas',5],['faturamento',5],['ticket medio',6],['mais vendidos',5],['horario de pico',5],['quanto vendi',6]],
+   answer:'No cartão do seu restaurante, vá até “Relatórios”. Escolha hoje, últimos 7 dias, últimos 30 dias, mês atual ou um período com datas.\n\nAli você vê pedidos, total vendido, ticket médio, cancelados, avaliações, pedidos por dia, pratos mais vendidos, horários de pico e formas de pagamento. Também dá para registrar gasto de campanha e ver visitas, conversão, custo por pedido e retorno do tráfego pago.'},
+  {id:'senha',label:'Esqueci minha senha',keywords:[['esqueci minha senha',9],['esqueci a senha',9],['recuperar senha',8],['senha do dono',7],['nao consigo entrar',6],['login',3],['senha',4]],
+   answer:'Ainda não há recuperação automática da senha do dono no MenuFlixx, nem um botão “esqueci minha senha” para redefinir sozinho.\n\nConfira se o e-mail está certo e tente a senha com calma. Não crie outra conta esperando que os restaurantes apareçam nela: uma conta nova começa vazia.\n\nSe mesmo assim não conseguir entrar, fale com o responsável pelo MenuFlixx ou com quem implantou para você, para conferir a sua conta. Nunca passe sua senha em chat.'}
+ ];
+
+ function normalize(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();}
+ function termMatches(text,term){
+  if(term.includes(' ')||term.length>3) return text.includes(term);
+  return new RegExp('(^|[^a-z0-9])'+term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'([^a-z0-9]|$)').test(text);
+ }
+ function findTopic(question){
+  const text=normalize(question);
+  let best=null,bestScore=0;
+  topics.forEach(topic=>{
+   let score=0;
+   topic.keywords.forEach(pair=>{if(termMatches(text,pair[0])) score+=pair[1];});
+   if(score>bestScore){best=topic;bestScore=score;}
+  });
+  return bestScore>=3?best:null;
+ }
+ function addMessage(text,who){
+  const div=document.createElement('div');
+  div.className='help-msg '+who;
+  div.textContent=text;
+  messages.appendChild(div);
+  messages.scrollTop=messages.scrollHeight;
+  return div;
+ }
+ function ask(topic,questionText){
+  addMessage(questionText||topic.label,'user');
+  addMessage(topic.answer,'assistant');
+ }
+ topics.forEach(topic=>{
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.textContent=topic.label;
+  btn.addEventListener('click',()=>ask(topic));
+  quick.appendChild(btn);
+ });
+ addMessage('Oi! Eu sou o ajudante do MenuFlixx. Escolha uma pergunta rápida ou digite sua dúvida sobre o painel.','assistant');
+
+ function setOpen(open){
+  panel.hidden=!open;
+  fab.setAttribute('aria-expanded',open?'true':'false');
+  if(open){messages.scrollTop=messages.scrollHeight; input.focus();}
+  else fab.focus();
+ }
+ fab.addEventListener('click',()=>setOpen(panel.hidden));
+ closeBtn.addEventListener('click',()=>setOpen(false));
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden) setOpen(false);});
+ form.addEventListener('submit',e=>{
+  e.preventDefault();
+  const question=input.value.trim();
+  if(!question) return;
+  input.value='';
+  const topic=findTopic(question);
+  if(topic) ask(topic,question);
+  else{
+   addMessage(question,'user');
+   addMessage('Ainda não sei responder isso por aqui. Tente uma das perguntas rápidas acima, ou pergunte de outro jeito sobre prato, foto/logo/cores, PIN, link do cardápio, pedidos, delivery, oferta, relatórios ou senha.','assistant');
+  }
+ });
+
+ // Só dono logado e confirmado pelo servidor vê o botão. Se a sessão
+ // estiver inválida ou sem rede, o ajudante continua escondido.
+ const helpToken=getToken('mf_token');
+ if(helpToken){
+  api('/api/auth/me',{token:helpToken}).then(()=>{fab.hidden=false;}).catch(()=>{fab.hidden=true;panel.hidden=true;});
+ }
+ // Exposto só para teste local da lógica de palavras-chave.
+ window.__mfHelp={topics:topics,findTopic:findTopic};
+})();
 </script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>
