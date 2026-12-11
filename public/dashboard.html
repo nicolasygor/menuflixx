@@ -45,16 +45,22 @@
 .admin-rest-row h3{margin:0 0 4px}
 .admin-blocked{display:inline-block;padding:3px 10px;border-radius:999px;background:#7f1d1d;color:#fff;font-size:13px;font-weight:700}
 .admin-open{display:inline-block;padding:3px 10px;border-radius:999px;background:#14532d;color:#fff;font-size:13px;font-weight:700}
+/* Criar restaurante: formulário recolhido atrás de um botão discreto,
+   para o painel abrir limpo, com os restaurantes existentes em destaque. */
+.create-toggle-row{display:flex;justify-content:flex-end;margin:14px 0}
+#createCard[hidden]{display:none}
+#createCard h2{margin-top:0}
 </style><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
 <body class="platform"><div class="wrap"><header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div><h1>Meu restaurante</h1></header><p class="muted">Só você vê e edita o seu restaurante. Cada restaurante tem login, cardápio e painel próprios.</p>
 <div id="msg" class="muted"></div>
 <div id="adminSection" hidden></div>
-<div class="card" id="createCard"><h2>Criar meu restaurante</h2>
+<div class="create-toggle-row"><button type="button" class="ghost" id="toggleCreate" aria-expanded="false" aria-controls="createCard" onclick="toggleCreateRestaurant()">＋ Criar novo restaurante</button></div>
+<div class="card" id="createCard" hidden><h2>Criar meu restaurante</h2>
 <label>Nome do restaurante</label><input id="rname" placeholder="Ex.: Bar do Rubinho">
 <label>Endereço na web (slug)</label><input id="rslug" placeholder="bar-do-rubinho">
 <label>Tipo</label><select id="rmode"><option value="mesa">Restaurante com mesas (chamar garçom / pedir a conta)</option><option value="delivery">Delivery (pedido com nome, WhatsApp, endereço e pagamento)</option></select>
 <label>PIN da equipe (6 a 12 dígitos, sem sequência óbvia — a cozinha usa para abrir o painel)</label><input id="rpin" inputmode="numeric" type="password" autocomplete="off" placeholder="Ex.: 482916">
-<button id="create">Criar restaurante</button></div>
+<button id="create">Criar restaurante</button> <button type="button" class="ghost" onclick="toggleCreateRestaurant(false)">Cancelar</button></div>
 <div class="rep-btns"><button class="ghost" onclick="expandAllRestaurants()">Expandir todos</button><button class="ghost" onclick="collapseAllRestaurants()">Recolher todos</button></div>
 <div id="mine"></div>
 <p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <button class="ghost" onclick="setToken('mf_token',null);location.href='/auth.html'">Sair</button></p></div>
@@ -317,7 +323,20 @@ async function saveDish(rid){const body=dishFormValues(rid);
  resetDishForm(rid); await loadDishes(rid);}
 async function addDish(rid){return saveDish(rid);} // compat: botão antigo chamava addDish
 async function delDish(rid,did){if(confirm('Excluir este prato?')){await api(`/api/restaurants/${rid}/dishes/${did}`,{method:'DELETE',token}); if(editing[rid]===did) resetDishForm(rid); $('#msg').textContent='Prato excluído.'; await loadDishes(rid);}}
-$('#create').onclick=async()=>{if(!strongPinClient($('#rpin').value.trim())){$('#msg').textContent='PIN fraco: use de 6 a 12 dígitos, sem sequência óbvia (123456) nem repetição (111111, 121212).'; return;} try{await api('/api/restaurants',{method:'POST',token,body:{name:$('#rname').value,slug:$('#rslug').value,staff_pin:$('#rpin').value,mode:$('#rmode').value}}); load();}catch(e){$('#msg').textContent=e.message;}};
+// Formulário de criar restaurante recolhido: só abre ao clicar no
+// botão discreto "＋ Criar novo restaurante". Cancelar ou criar com
+// sucesso recolhe de novo, deixando o painel limpo.
+function toggleCreateRestaurant(open){
+ const card=document.getElementById('createCard');
+ const btn=document.getElementById('toggleCreate');
+ if(!card||!btn) return;
+ const show=open===undefined?card.hidden:!!open;
+ card.hidden=!show;
+ btn.setAttribute('aria-expanded',show?'true':'false');
+ btn.textContent=show?'− Fechar':'＋ Criar novo restaurante';
+ if(show){card.scrollIntoView({behavior:'smooth',block:'start'}); const first=document.getElementById('rname'); if(first) first.focus({preventScroll:true});}
+}
+$('#create').onclick=async()=>{if(!strongPinClient($('#rpin').value.trim())){$('#msg').textContent='PIN fraco: use de 6 a 12 dígitos, sem sequência óbvia (123456) nem repetição (111111, 121212).'; return;} try{await api('/api/restaurants',{method:'POST',token,body:{name:$('#rname').value,slug:$('#rslug').value,staff_pin:$('#rpin').value,mode:$('#rmode').value}}); $('#rname').value=''; $('#rslug').value=''; $('#rpin').value=''; $('#rmode').value='mesa'; toggleCreateRestaurant(false); $('#msg').textContent='Restaurante criado! ✅ Ele já aparece abaixo, no seu painel.'; load(); loadAdminSection();}catch(e){$('#msg').textContent=e.message;}};
 
 // Área do administrador DENTRO do painel do dono: só aparece para o
 // login de administrador da plataforma. A verificação é no SERVIDOR:
