@@ -37,6 +37,8 @@
     <h2 id="storyName"></h2>
     <p id="storyDesc"></p>
     <p class="price" id="storyPrice"></p>
+    <p class="dish-rating" id="storyRating"></p>
+    <button id="storyFav" class="ghost story-fav" hidden>♡ Favoritar</button>
     <div class="qtyrow"><button class="ghost qty" id="decBtn">−</button><span class="qtycount" id="storyQty">0</span><button class="qty" id="incBtn">+</button></div>
     <button id="addBtn">Adicionar ao pedido</button>
     <p class="muted story-hint">Arraste para o lado ou use ‹ › para ver o próximo prato.</p>
@@ -78,11 +80,18 @@
 <div class="cartbar"><button id="call">Chamar garçom</button><button id="bill" class="ghost">Pedir a conta</button><button id="send">Ver pedido (0)</button></div>
 <script src="/app.js"></script><script>
 const q=new URLSearchParams(location.search); const slug=q.get('r'); const mesaRaw=q.get('mesa')||'01'; const mesa='Mesa '+mesaRaw.replace(/^Mesa\s*/i,'');
-let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='', searchTerm='', isAppDelivery=false;
+let dishes=[], cart={}, activeCat='Todos', storyIdx=0, isDelivery=false, restaurantName='', searchTerm='', isAppDelivery=false, dishRatings={}, favs=new Set();
+const favKey=()=>'mf_fav_'+slug;
+function readFavs(){try{favs=new Set(JSON.parse(localStorage.getItem(favKey())||'[]'));}catch(e){favs=new Set();}}
+function saveFavs(){try{localStorage.setItem(favKey(),JSON.stringify([...favs]));}catch(e){}}
+function toggleFav(id){if(favs.has(id)) favs.delete(id); else favs.add(id); saveFavs(); renderCats(); renderList(); updateStoryFav();}
+function isFav(id){return favs.has(id);}
+function ratingHtml(x){const r=dishRatings[x.id]; if(!r||!r.count) return '<p class="dish-rating"><span class="stars-empty">☆</span> <span class="rating-new">Novo</span></p>'; return `<p class="dish-rating"><span class="stars">★</span> ${String(r.avg.toFixed(1)).replace('.',',')} (${r.count})</p>`;}
+async function loadRatings(){try{const d=await api('/api/public/r/'+slug+'/dish-ratings'); dishRatings=d.ratings||{};}catch(e){dishRatings={}}}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const catsOf=()=>['Todos',...new Set(dishes.map(x=>x.category||'Pratos'))];
 const matchesSearch=x=>!searchTerm||(x.name+' '+(x.description||'')+' '+(x.category||'')).toLowerCase().includes(searchTerm);
-const visible=()=>{const base=activeCat==='Todos'?dishes:dishes.filter(x=>(x.category||'Pratos')===activeCat); return base.filter(matchesSearch);};
+const visible=()=>{let base=activeCat==='Todos'?dishes:activeCat==='Favoritos'?dishes.filter(x=>isFav(x.id)):dishes.filter(x=>(x.category||'Pratos')===activeCat); return base.filter(matchesSearch);};
 async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d.restaurant.name;
  // Tráfego pago: guarda a origem (UTM) da visita na sessão — ela vai junto
  // com o pedido — e registra a visita para o relatório do dono.
@@ -106,27 +115,35 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
      $('#searchWrap').hidden=false;
    }
  } else { $('#mesaSel').textContent=mesa; }
- dishes=d.dishes; renderCats(); renderList();}
-function renderCats(){$('#cats').innerHTML=catsOf().map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('');}
+ dishes=d.dishes;
+ if(isAppDelivery){readFavs(); await loadRatings();}
+ renderCats(); renderList();}
+function renderCats(){const cats=isAppDelivery?['Todos','Favoritos',...new Set(dishes.map(x=>x.category||'Pratos'))]:catsOf();
+ $('#cats').innerHTML=cats.map(c=>`<button class="chip${c===activeCat?' active':''}" onclick="setCat('${esc(c)}')">${c==='Favoritos'?'♥ Favoritos':esc(c)}</button>`).join('');}
 function setCat(c){activeCat=c; renderCats(); renderList(); document.getElementById('listView').scrollIntoView();}
 function thumb(x){return x.photo_url?`<img src="${esc(x.photo_url)}" alt="">`:(x.video_url?`<video src="${esc(x.video_url)}" muted playsinline preload="metadata"></video>`:`<div class="thumb-empty">🍽️</div>`);}
 function renderList(){const el=$('#list'); const list=visible();
  if(!dishes.length){el.innerHTML='<p style="padding:40px 20px">Cardápio vazio.</p>'; return;}
- if(!list.length){el.innerHTML=searchTerm?`<p style="padding:40px 20px">Nada encontrado para “${esc(searchTerm)}”. Tente outro nome ou limpe a busca.</p>`:'<p style="padding:40px 20px">Nada nesta categoria.</p>'; return;}
- el.innerHTML=catsOf().filter(c=>c!=='Todos'&&(activeCat==='Todos'||activeCat===c)).map(c=>{
+ if(!list.length){el.innerHTML=searchTerm?`<p style="padding:40px 20px">Nada encontrado para “${esc(searchTerm)}”. Tente outro nome ou limpe a busca.</p>`:activeCat==='Favoritos'?'<p style="padding:40px 20px">♥ Nenhum favorito ainda.<br>Toque no ♡ de um produto para guardar aqui.</p>':'<p style="padding:40px 20px">Nada nesta categoria.</p>'; return;}
+ el.innerHTML=catsOf().filter(c=>c!=='Todos'&&(activeCat==='Todos'||activeCat==='Favoritos'||activeCat===c)).map(c=>{
   const items=list.filter(x=>(x.category||'Pratos')===c);
   if(!items.length) return '';
   return `<h2 class="cat-title">${esc(c)}</h2>`+items.map(x=>{const i=dishes.indexOf(x); const n=cart[x.id]||0;
+   const favBtn=isAppDelivery?`<button class="favbtn${isFav(x.id)?' on':''}" onclick="event.stopPropagation();toggleFav(${x.id});" aria-label="Favoritar ${esc(x.name)}" aria-pressed="${isFav(x.id)}">${isFav(x.id)?'♥':'♡'}</button>`:'';
+   const rating=isAppDelivery?ratingHtml(x):'';
    return `<article class="dishrow" onclick="openStory(${i})">
     <div class="thumb">${thumb(x)}${x.video_url?'<span class="play">▶</span>':''}</div>
-    <div class="dishinfo"><h3>${esc(x.name)}</h3><p>${esc(x.description||'')}</p><p class="dishprice">${BRL(x.price_cents)}</p></div>
+    <div class="dishinfo">${isAppDelivery?`<div class="dish-head"><h3>${esc(x.name)}</h3>${favBtn}</div>`:`<h3>${esc(x.name)}</h3>`}<p>${esc(x.description||'')}</p><p class="dishprice">${BRL(x.price_cents)}</p>${rating}</div>
     <button class="quickadd" onclick="event.stopPropagation();add(${x.id});" aria-label="Adicionar ${esc(x.name)}">+${n?` <span class="quickqty">${n}</span>`:''}</button>
    </article>`;}).join('');
  }).join('');}
 function openStory(i){storyIdx=i; showStory();}
+function updateStoryFav(){const x=dishes[storyIdx]; const b=$('#storyFav'); if(!x||!isAppDelivery){b.hidden=true; return;} b.hidden=false; b.textContent=isFav(x.id)?'♥ Favoritado':'♡ Favoritar'; b.classList.toggle('on',isFav(x.id));}
 function showStory(){const x=dishes[storyIdx]; if(!x) return;
  $('#storyMedia').innerHTML=x.video_url?`<video src="${esc(x.video_url)}" autoplay muted loop playsinline></video>`:`<img src="${esc(x.photo_url||'')}" alt="">`;
  $('#storyCat').textContent=x.category||'Pratos'; $('#storyName').textContent=x.name; $('#storyDesc').textContent=x.description||''; $('#storyPrice').textContent=BRL(x.price_cents);
+ const sr=$('#storyRating'); if(isAppDelivery){const r=dishRatings[x.id]; sr.innerHTML=r&&r.count?`<span class="stars">★</span> ${String(r.avg.toFixed(1)).replace('.',',')} (${r.count})`:'<span class="stars-empty">☆</span> <span class="rating-new">Novo</span>';} else sr.innerHTML='';
+ updateStoryFav();
  $('#storyCount').textContent=(storyIdx+1)+' de '+dishes.length;
  $('#storyView').hidden=false; document.body.classList.add('story-open'); update();}
 function closeStory(){$('#storyView').hidden=true; document.body.classList.remove('story-open'); const v=$('#storyMedia video'); if(v) v.pause();}
@@ -170,6 +187,7 @@ $('#trackClose').onclick=()=>{$('#trackModal').hidden=true;};
 $('#backBtn').onclick=closeStory; $('#closeBtn').onclick=closeStory;
 $('#nextBtn').onclick=nextStory; $('#prevBtn').onclick=prevStory;
 $('#incBtn').onclick=()=>add(dishes[storyIdx].id);
+$('#storyFav').onclick=()=>toggleFav(dishes[storyIdx].id);
 $('#decBtn').onclick=()=>dec(dishes[storyIdx].id);
 $('#addBtn').onclick=()=>add(dishes[storyIdx].id);
 // setas do teclado e arraste lateral na tela de story

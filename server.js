@@ -663,6 +663,32 @@ app.get('/api/public/r/:slug', (req, res) => {
 // Visita ao cardápio público (para o relatório de tráfego pago).
 // Uma linha por carregamento do cardápio, com a origem (UTM) da URL.
 // Sem autenticação — é só contagem por restaurante, sem dados pessoais.
+// Avaliação média por prato (pública, só leitura).
+// A avaliação é do PEDIDO entregue (1–5 estrelas); aqui ela é agregada
+// para cada prato que estava naquele pedido — ou seja, a nota mostrada
+// num prato é a média das avaliações dos pedidos que incluíam aquele
+// prato. Prato sem nenhum pedido avaliado não aparece (o cardápio
+// mostra "Novo" em vez de inventar uma nota).
+app.get('/api/public/r/:slug/dish-ratings', (req, res) => {
+  const r = publicRestaurant(req.params.slug);
+  if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
+  const rows = db.prepare('SELECT o.items_json, rt.stars FROM orders o JOIN order_ratings rt ON rt.order_id=o.id WHERE o.restaurant_id=?').all(r.id);
+  const agg = {};
+  for (const row of rows) {
+    let items = [];
+    try { items = JSON.parse(row.items_json || '[]'); } catch { items = []; }
+    for (const it of items) {
+      const id = Number(it.dish_id);
+      if (!id) continue;
+      agg[id] = agg[id] || { sum: 0, count: 0 };
+      agg[id].sum += Number(row.stars) || 0;
+      agg[id].count += 1;
+    }
+  }
+  const ratings = {};
+  for (const [id, a] of Object.entries(agg)) ratings[id] = { avg: Number((a.sum / a.count).toFixed(1)), count: a.count };
+  res.json({ ratings });
+});
 app.post('/api/public/r/:slug/visit', (req, res) => {
   const r = publicRestaurant(req.params.slug);
   if (!r) return res.status(404).json({ error: 'Restaurante não encontrado.' });
