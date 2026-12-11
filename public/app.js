@@ -36,3 +36,52 @@ const mfStaffEntries = () => {
   } catch (e) { /* sem localStorage: sem sessões salvas */ }
   return out;
 };
+
+// ---------- tema visual do restaurante (editor estilo Shopify) ----------
+// O dono escolhe logo, cores e fonte no painel; a fonte é uma CHAVE de
+// uma lista fechada (validada também no servidor) e aqui vira uma pilha
+// de fontes do próprio aparelho — sem baixar fonte externa e sem CSS
+// vindo do dono. Cada restaurante tem o seu tema: aplicar aqui mexe só
+// nas variáveis desta página, nunca na identidade de outro restaurante.
+const MF_FONTS = {
+  padrao: "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
+  moderna: "'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif",
+  classica: "Georgia,'Times New Roman',Times,serif",
+  elegante: "'Palatino Linotype',Palatino,Georgia,serif",
+  divertida: "'Comic Sans MS','Chalkboard SE','Segoe UI Rounded',system-ui,sans-serif",
+};
+const MF_FONT_LABELS = { padrao: 'Padrão', moderna: 'Moderna', classica: 'Clássica', elegante: 'Elegante', divertida: 'Divertida' };
+const mfFontStack = (key) => MF_FONTS[String(key || 'padrao').toLowerCase()] || MF_FONTS.padrao;
+const mfHex = (v, fallback) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v) : fallback);
+// Cores efetivas: o que o dono salvou no editor; sem salvar nada, o
+// visual de sempre (delivery preto/areia/laranja, mesa escuro/dourado).
+const mfThemeColors = (r) => {
+  const delivery = r && r.mode === 'delivery';
+  return {
+    background: mfHex(r && r.color_background, delivery ? '#0d0b09' : '#0f1413'),
+    text: mfHex(r && r.color_text, delivery ? '#efe6cf' : '#f5f2ea'),
+    accent: mfHex(r && r.color_accent, delivery ? '#f97316' : '#c4a35a'),
+    primary: mfHex(r && r.color_primary, delivery ? '#0d0b09' : '#1f6f5c'),
+    font: mfFontStack(r && r.font_family),
+  };
+};
+// Aplica o tema na página do cliente (cardápio/acompanhar): variáveis
+// CSS que o style.css usa em body.mf-themed + fonte do corpo.
+const mfApplyTheme = (r) => {
+  const t = mfThemeColors(r);
+  const root = document.documentElement;
+  root.style.setProperty('--mf-bg', t.background);
+  root.style.setProperty('--mf-text', t.text);
+  root.style.setProperty('--mf-accent', t.accent);
+  root.style.setProperty('--mf-primary', t.primary);
+  root.style.setProperty('--mf-font', t.font);
+  // Texto sobre a cor de destaque: preto ou branco, o que tiver contraste.
+  const n = parseInt(t.accent.slice(1), 16);
+  const lum = (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
+  root.style.setProperty('--mf-accent-text', lum > 0.55 ? '#1a1206' : '#ffffff');
+  document.body.classList.add('mf-themed');
+  document.body.style.fontFamily = t.font;
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.content = t.background;
+  return t;
+};

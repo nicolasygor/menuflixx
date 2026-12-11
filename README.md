@@ -23,7 +23,11 @@ no seu painel. O dono da plataforma (Nicolas) vê todos os restaurantes.
   4 segundos, marca como atendido.
 - **Painel do dono do restaurante:** `/dashboard.html` — cria o
   restaurante, adiciona/edita/exclui pratos (nome, descrição, preço,
-  foto, vídeo), vê os links do cliente e do painel.
+  foto, vídeo), vê os links do cliente e do painel. Tem **editor
+  visual estilo Shopify** por restaurante (logo, cor de fundo, cor de
+  destaque, cor do texto, cor principal e fonte, com prévia ao vivo)
+  e **upload de foto direto da galeria/pasta do celular** para a logo
+  e para cada prato — URL de imagem continua aceita como opção.
 - **Administrador da plataforma:** `/admin.html` — lista todos os
   restaurantes, dono, pratos e pedidos. O login admin é o e-mail
   definido em `ADMIN_EMAIL` (ver abaixo).
@@ -176,9 +180,11 @@ e prova o isolamento entre restaurantes.
 - **Pagamento/mensalidade:** ainda não há cobrança (Pix/cartão) nem
   bloqueio de restaurante inadimplente — hoje qualquer conta criada
   funciona. É o próximo passo (Stripe/Mercado Pago).
-- **Upload de foto/vídeo:** hoje o prato usa URL de foto/vídeo
-  (ex.: Unsplash ou link do vídeo). Upload direto pelo painel ainda
-  não existe.
+- **Upload de vídeo:** foto já sobe direto pelo painel (galeria do
+  celular, reduzida no aparelho, máx. 5 MB, JPEG/PNG/WebP/GIF,
+  validada pelos bytes no servidor e salva em `uploads/` junto do
+  banco — `/data/uploads` no volume do Railway). Vídeo continua por
+  URL.
 - **Notificação em tempo real:** o painel atualiza por polling a cada
   4 s (funciona, mas não apita). Som/vibração e WebSocket ficam para
   depois.

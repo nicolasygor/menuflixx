@@ -93,7 +93,7 @@ async function load(){
   const r=d.restaurant, o=d.order;
   $('#err').hidden=true; $('#track').hidden=false;
   document.body.classList.add('delivery');
-  if(r.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=r.color_primary;}
+  mfApplyTheme(r); // mesmo tema visual do cardápio deste restaurante
   $('#rname').textContent=r.name;
   if(r.logo_url){const l=$('#rlogo'); l.src=r.logo_url; l.hidden=false;}
   $('#orderNo').textContent='Pedido #'+o.id;

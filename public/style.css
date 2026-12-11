@@ -328,3 +328,42 @@ body.delivery .auth-skip{border-color:#f97316;color:#f97316}
   .auth-modal{align-items:center;padding:20px}
   .auth-card{border-radius:24px;max-width:420px}
 }
+
+/* Tema visual do restaurante (editor do dono): fundo, texto, destaque
+   e fonte escolhidos por restaurante, via variáveis --mf-* aplicadas
+   por mfApplyTheme (app.js). Sem tema salvo, as variáveis caem nos
+   valores de sempre — Nobre Smash continua preto/areia/laranja e o
+   Bar do Rubinho continua escuro/dourado. Cartões e campos usam
+   color-mix a partir do fundo, para acompanhar fundo claro ou escuro. */
+body.mf-themed{background:var(--mf-bg,#0f1413);color:var(--mf-text,#f5f2ea);font-family:var(--mf-font,system-ui,sans-serif)}
+body.mf-themed .menu-header{background:linear-gradient(180deg,color-mix(in srgb,var(--mf-primary,#1f6f5c) 55%,var(--mf-bg,#0f1413)) 0%,var(--mf-bg,#0f1413) 100%)}
+body.mf-themed.app-delivery .menu-header{background:linear-gradient(180deg,color-mix(in srgb,var(--mf-accent,#f97316) 14%,var(--mf-bg,#0d0b09)) 0%,var(--mf-bg,#0d0b09) 70%)}
+body.mf-themed .cat-title{color:var(--mf-accent,#c4a35a)}
+body.mf-themed .dishrow{background:color-mix(in srgb,var(--mf-bg,#0f1413) 88%,var(--mf-text,#f5f2ea));border-color:color-mix(in srgb,var(--mf-bg,#0f1413) 72%,var(--mf-text,#f5f2ea))}
+body.mf-themed .dishrow:active{background:color-mix(in srgb,var(--mf-bg,#0f1413) 80%,var(--mf-text,#f5f2ea))}
+body.mf-themed .dishinfo p{color:color-mix(in srgb,var(--mf-text,#f5f2ea) 68%,var(--mf-bg,#0f1413))}
+body.mf-themed .dishprice{color:var(--mf-accent,#c4a35a) !important}
+body.mf-themed .ordertotal{color:var(--mf-accent,#c4a35a)}
+body.mf-themed .story-info .price{color:var(--mf-accent,#c4a35a)}
+body.mf-themed button{background:var(--mf-accent,#c4a35a);color:var(--mf-accent-text,#20180a)}
+body.mf-themed button.ghost{background:transparent;border-color:color-mix(in srgb,var(--mf-text,#f5f2ea) 45%,var(--mf-bg,#0f1413));color:var(--mf-text,#f5f2ea)}
+body.mf-themed .chip{background:color-mix(in srgb,var(--mf-bg,#0f1413) 88%,var(--mf-text,#f5f2ea));color:var(--mf-text,#f5f2ea);border-color:color-mix(in srgb,var(--mf-bg,#0f1413) 68%,var(--mf-text,#f5f2ea))}
+body.mf-themed .chip.active{background:var(--mf-accent,#c4a35a);border-color:var(--mf-accent,#c4a35a);color:var(--mf-accent-text,#20180a)}
+body.mf-themed .mesa{background:var(--mf-accent,#c4a35a);color:var(--mf-accent-text,#20180a)}
+body.mf-themed .delivery-badge{background:var(--mf-accent,#f97316);color:var(--mf-accent-text,#1a0e00)}
+body.mf-themed .cartbar{background:var(--mf-bg,#0f1413)}
+body.mf-themed .modal-card{background:color-mix(in srgb,var(--mf-bg,#0f1413) 90%,var(--mf-text,#f5f2ea));color:var(--mf-text,#f5f2ea)}
+body.mf-themed input,body.mf-themed select,body.mf-themed textarea{background:color-mix(in srgb,var(--mf-bg,#0f1413) 92%,var(--mf-text,#f5f2ea));color:var(--mf-text,#f5f2ea);border-color:color-mix(in srgb,var(--mf-bg,#0f1413) 68%,var(--mf-text,#f5f2ea));font-family:var(--mf-font,system-ui,sans-serif)}
+body.mf-themed .muted{color:color-mix(in srgb,var(--mf-text,#f5f2ea) 65%,var(--mf-bg,#0f1413))}
+body.mf-themed a{color:var(--mf-accent,#c4a35a)}
+body.mf-themed .auth-user{color:var(--mf-text,#f5f2ea)}
+body.mf-themed .auth-tab.active{background:var(--mf-accent,#c4a35a);color:var(--mf-accent-text,#20180a)}
+body.mf-themed .auth-submit{background:var(--mf-accent,#c4a35a);color:var(--mf-accent-text,#20180a)}
+body.mf-themed .auth-skip{border-color:var(--mf-accent,#c4a35a);color:var(--mf-accent,#c4a35a)}
+body.mf-themed .app-search input{background:color-mix(in srgb,var(--mf-bg,#0d0b09) 88%,var(--mf-text,#efe6cf));color:var(--mf-text,#efe6cf);border-color:color-mix(in srgb,var(--mf-bg,#0d0b09) 70%,var(--mf-text,#efe6cf))}
+body.mf-themed .app-search input:focus{border-color:var(--mf-accent,#f97316);box-shadow:0 0 0 3px color-mix(in srgb,var(--mf-accent,#f97316) 25%,transparent)}
+body.mf-themed.app-delivery .offer-card{background:color-mix(in srgb,var(--mf-bg,#0d0b09) 88%,var(--mf-text,#efe6cf));border-color:color-mix(in srgb,var(--mf-bg,#0d0b09) 72%,var(--mf-text,#efe6cf))}
+body.mf-themed.app-delivery .offer-price{color:var(--mf-accent,#f97316) !important}
+body.mf-themed.app-delivery .offers-title{color:var(--mf-text,#efe6cf)}
+body.mf-themed.app-delivery .offer-badge{background:var(--mf-accent,#f97316)}
+body.mf-themed .card{background:color-mix(in srgb,var(--mf-bg,#0f1413) 88%,var(--mf-text,#f5f2ea));border-color:color-mix(in srgb,var(--mf-bg,#0f1413) 72%,var(--mf-text,#f5f2ea))}

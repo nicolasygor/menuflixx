@@ -36,6 +36,13 @@ if (DB_PATH.startsWith('/data/') && !process.env.RAILWAY_VOLUME_MOUNT_PATH) {
   console.log('[menuflixx] AVISO: DB_PATH aponta para /data, mas nenhum volume do Railway está montado (RAILWAY_VOLUME_MOUNT_PATH ausente). O servidor vai subir, mas os dados serão perdidos no próximo redeploy. Anexe o volume no painel do Railway.');
 }
 console.log(`[menuflixx] Banco SQLite: ${DB_PATH}`);
+// Fotos enviadas pelo dono (logo e pratos) moram JUNTO do banco: no
+// volume de dados em produção (/data/uploads) e ao lado do banco em
+// teste/local. UPLOAD_DIR permite apontar para outro lugar. Sem isso,
+// foto enviada sumiria a cada redeploy, igual ao banco sem volume.
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(path.dirname(DB_PATH), 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+console.log(`[menuflixx] Uploads: ${UPLOAD_DIR}`);
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 if (!process.env.SESSION_SECRET) console.log('[menuflixx] SESSION_SECRET não definido — gerado um temporário para esta execução. Defina um fixo em produção.');
 
@@ -52,7 +59,9 @@ CREATE TABLE IF NOT EXISTS restaurants (
   owner_user_id INTEGER NOT NULL REFERENCES users(id),
   slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
   logo_url TEXT DEFAULT '', color_primary TEXT DEFAULT '#1f6f5c',
-  color_accent TEXT DEFAULT '#c4a35a', staff_pin_hash TEXT NOT NULL,
+  color_accent TEXT DEFAULT '#c4a35a',
+  color_background TEXT DEFAULT '', color_text TEXT DEFAULT '',
+  font_family TEXT DEFAULT 'padrao', staff_pin_hash TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'mesa',
   blocked INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -161,6 +170,9 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 for (const [table, col, def] of [
   ['restaurants', 'mode', "TEXT NOT NULL DEFAULT 'mesa'"],
   ['restaurants', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
+  ['restaurants', 'color_background', "TEXT DEFAULT ''"],
+  ['restaurants', 'color_text', "TEXT DEFAULT ''"],
+  ['restaurants', 'font_family', "TEXT DEFAULT 'padrao'"],
   ['orders', 'customer_name', 'TEXT DEFAULT \'\''],
   ['orders', 'customer_phone', 'TEXT DEFAULT \'\''],
   ['orders', 'customer_address', 'TEXT DEFAULT \'\''],
@@ -211,6 +223,9 @@ app.use((req, res, next) => {
   }
   next();
 });
+// Upload de foto vai em JSON (base64, já reduzida no celular): só essa
+// rota aceita corpo maior. O resto da API continua no teto de 256kb.
+app.use('/api/restaurants/:id/upload', express.json({ limit: '9mb' }));
 app.use(express.json({ limit: '256kb' }));
 
 // ---------- limite de tentativas (rate limit) ----------
@@ -280,9 +295,9 @@ function restaurantIcons(slug) {
   return icons;
 }
 function restaurantManifest(slug, kind) {
-  const r = db.prepare('SELECT slug, name, color_primary, color_accent, mode FROM restaurants WHERE slug = ?').get(slug);
+  const r = db.prepare('SELECT slug, name, color_primary, color_accent, color_background, mode FROM restaurants WHERE slug = ?').get(slug);
   if (!r) return null;
-  const color = r.color_primary || '#0d0b09';
+  const color = r.color_background || r.color_primary || '#0d0b09';
   const base = {
     lang: 'pt-BR',
     scope: '/',
@@ -381,6 +396,22 @@ function safeColor(v, fallback) {
   const s = String(v || '').trim();
   return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : fallback;
 }
+// Fontes do editor visual: lista fechada de chaves. O cliente traduz a
+// chave para uma pilha de fontes do próprio aparelho (public/app.js) —
+// nada de fonte externa nem de CSS vindo do dono, então não há como
+// injetar estilo pela escolha da fonte.
+const THEME_FONTS = ['padrao', 'moderna', 'classica', 'elegante', 'divertida'];
+function safeFont(v) {
+  const s = String(v || 'padrao').trim().toLowerCase();
+  return THEME_FONTS.includes(s) ? s : null;
+}
+// Cor do tema: '' limpa (volta ao padrão do cardápio); valor preenchido
+// precisa ser hex válido, senão null = erro para quem chamou.
+function themeColor(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : null;
+}
 function authOwner(req, res, next) {
   const p = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
   if (!p || p.kind !== 'owner' || !p.user_id) return res.status(401).json({ error: 'Login necessário.' });
@@ -431,7 +462,7 @@ function checkRestaurantAccess(req, restaurantId) {
   return false;
 }
 function publicRestaurant(slug) {
-  const r = db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, blocked, created_at FROM restaurants WHERE slug=?').get(slug);
+  const r = db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, color_background, color_text, font_family, mode, blocked, created_at FROM restaurants WHERE slug=?').get(slug);
   if (r) r.blocked = !!r.blocked;
   return r;
 }
@@ -442,6 +473,73 @@ const BLOCKED_ERROR = 'Este restaurante está fechado/pausado no momento e não 
 function promoPrice(r) { const p = Number(r.promo_price_cents || 0); return p > 0 && p < Number(r.price_cents || 0) ? p : 0; }
 function effectivePrice(r) { return promoPrice(r) || Number(r.price_cents || 0); }
 function dishRow(r) { return { id: r.id, restaurant_id: r.restaurant_id, name: r.name, description: r.description, price_cents: r.price_cents, promo_price_cents: promoPrice(r), effective_price_cents: effectivePrice(r), photo_url: r.photo_url, video_url: r.video_url, category: r.category, active: !!r.active, sort_order: r.sort_order }; }
+
+// ---------- upload de foto (logo e prato) ----------
+// O dono escolhe a foto na galeria/pasta do celular; o painel reduz a
+// imagem no próprio aparelho (máx. 1600px) e manda em base64. Aqui o
+// servidor NÃO confia no nome nem no tipo declarado: confere os bytes
+// (assinatura do formato), o tamanho e as dimensões. Só JPEG, PNG,
+// WebP e GIF — SVG fica de fora de propósito (é XML e pode carregar
+// script), e arquivo executável/HTML disfarçado não passa na assinatura.
+// Nome final é gerado pelo servidor (aleatório), nunca o do cliente.
+const UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // 5 MB por foto (já reduzida no celular)
+const UPLOAD_MAX_FILES = 300; // por restaurante
+const UPLOAD_MAX_TOTAL = 150 * 1024 * 1024; // 150 MB por restaurante
+const UPLOAD_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
+function detectImage(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  let ext = null, width = 0, height = 0;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    ext = 'jpg';
+    // Procura o marcador SOF (dimensões) nos segmentos do JPEG.
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) break;
+      const marker = buf[i + 1];
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      const len = buf.readUInt16BE(i + 2);
+      if (len < 2) break;
+      if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+        height = buf.readUInt16BE(i + 5); width = buf.readUInt16BE(i + 7); break;
+      }
+      i += 2 + len;
+    }
+  } else if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    ext = 'png';
+    if (buf.length >= 24 && buf.toString('ascii', 12, 16) === 'IHDR') { width = buf.readUInt32BE(16); height = buf.readUInt32BE(20); }
+  } else if (buf.toString('ascii', 0, 4) === 'GIF8') {
+    ext = 'gif'; width = buf.readUInt16LE(6); height = buf.readUInt16LE(8);
+  } else if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    ext = 'webp';
+    if (buf.toString('ascii', 12, 16) === 'VP8X' && buf.length >= 30) {
+      width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+      height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+    }
+  }
+  if (!ext) return null;
+  if ((width && (width > 6000 || height > 6000 || width * height > 40000000))) return { error: 'Imagem grande demais (máximo 6000×6000). Escolha outra foto.' };
+  return { ext, width, height };
+}
+function uploadDirFor(restaurantId) { return path.join(UPLOAD_DIR, String(restaurantId)); }
+function uploadUsage(restaurantId) {
+  let files = 0, bytes = 0;
+  try {
+    for (const name of fs.readdirSync(uploadDirFor(restaurantId))) {
+      try { const st = fs.statSync(path.join(uploadDirFor(restaurantId), name)); if (st.isFile()) { files++; bytes += st.size; } } catch {}
+    }
+  } catch {}
+  return { files, bytes };
+}
+// Apaga um arquivo enviado que não é mais usado por nenhum restaurante
+// nem prato (troca de logo/foto, prato excluído). URL externa ou de
+// outro restaurante nunca é tocada.
+function cleanupUploadIfUnreferenced(url) {
+  const m = String(url || '').match(/^\/uploads\/(\d+)\/([a-f0-9]{32}\.(?:jpg|png|webp|gif))$/);
+  if (!m) return;
+  const refs = db.prepare('SELECT (SELECT COUNT(*) FROM restaurants WHERE logo_url=?) + (SELECT COUNT(*) FROM dishes WHERE photo_url=?) AS n').get(url, url);
+  if (refs && refs.n > 0) return;
+  try { fs.unlinkSync(path.join(UPLOAD_DIR, m[1], m[2])); } catch {}
+}
 
 // ---------- notificação push (Web Push / VAPID) ----------
 // Chaves geradas com `node scripts/gen-vapid.js` (nunca commite a
@@ -711,41 +809,129 @@ app.get('/api/customers/orders', authCustomer, (req, res) => {
 
 // ---------- restaurantes (dono) ----------
 app.post('/api/restaurants', authOwner, (req, res) => {
-  const { name, slug, staff_pin, color_primary, color_accent, logo_url, mode } = req.body || {};
+  const { name, slug, staff_pin, color_primary, color_accent, color_background, color_text, font_family, logo_url, mode } = req.body || {};
   if (!String(name || '').trim()) return res.status(400).json({ error: 'Informe o nome do restaurante.' });
   if (!strongPin(staff_pin)) return res.status(400).json({ error: PIN_ERROR });
   const logo = safeUrl(logo_url);
   if (logo === null) return res.status(400).json({ error: 'URL da logo inválida: use http(s) ou um caminho do site.' });
+  const bg = themeColor(color_background), tx = themeColor(color_text), font = safeFont(font_family);
+  if (bg === null || tx === null) return res.status(400).json({ error: 'Cor inválida: use o seletor de cor (ex.: #0d0b09).' });
+  if (!font) return res.status(400).json({ error: 'Fonte inválida. Escolha uma das fontes do editor.' });
   const s = slugify(slug || name);
   const m = mode === 'delivery' ? 'delivery' : 'mesa';
   if (db.prepare('SELECT id FROM restaurants WHERE slug=?').get(s)) return res.status(409).json({ error: 'Este endereço (slug) já está em uso. Escolha outro.' });
-  const info = db.prepare('INSERT INTO restaurants (owner_user_id, slug, name, logo_url, color_primary, color_accent, staff_pin_hash, mode) VALUES (?,?,?,?,?,?,?,?)')
-    .run(req.user.user_id, s, String(name).trim().slice(0, 120), logo, safeColor(color_primary, '#1f6f5c'), safeColor(color_accent, '#c4a35a'), bcrypt.hashSync(String(staff_pin), 10), m);
+  const info = db.prepare('INSERT INTO restaurants (owner_user_id, slug, name, logo_url, color_primary, color_accent, color_background, color_text, font_family, staff_pin_hash, mode) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(req.user.user_id, s, String(name).trim().slice(0, 120), logo, safeColor(color_primary, '#1f6f5c'), safeColor(color_accent, '#c4a35a'), bg, tx, font, bcrypt.hashSync(String(staff_pin), 10), m);
   const id = Number(info.lastInsertRowid);
   // Delivery não tem mesas; restaurante com mesas cria Mesas 01–05.
   if (m === 'mesa') for (let i = 1; i <= 5; i++) db.prepare('INSERT INTO tables_tbl (restaurant_id, label) VALUES (?,?)').run(id, 'Mesa ' + String(i).padStart(2, '0'));
   res.json({ restaurant: { id, slug: s, name, mode: m } });
 });
 app.get('/api/restaurants/mine', authOwner, (req, res) => {
-  const rows = db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, mode, created_at FROM restaurants WHERE owner_user_id=? ORDER BY id').all(req.user.user_id);
+  const rows = db.prepare('SELECT id, slug, name, logo_url, color_primary, color_accent, color_background, color_text, font_family, mode, created_at FROM restaurants WHERE owner_user_id=? ORDER BY id').all(req.user.user_id);
   res.json({ restaurants: rows });
 });
 app.put('/api/restaurants/:id', authOwner, (req, res) => {
   const id = Number(req.params.id);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Este restaurante não é seu.' });
-  const { name, color_primary, color_accent, logo_url, staff_pin, mode } = req.body || {};
+  const { name, color_primary, color_accent, color_background, color_text, font_family, logo_url, staff_pin, mode } = req.body || {};
   // Valida TUDO antes de gravar qualquer campo (PIN fraco não pode
   // acompanhar uma edição que "passou" nos outros campos).
   if (staff_pin && !strongPin(staff_pin)) return res.status(400).json({ error: PIN_ERROR });
   const logo = logo_url !== undefined ? safeUrl(logo_url) : undefined;
   if (logo === null) return res.status(400).json({ error: 'URL da logo inválida: use http(s) ou um caminho do site.' });
+  const bg = color_background !== undefined ? themeColor(color_background) : undefined;
+  const tx = color_text !== undefined ? themeColor(color_text) : undefined;
+  if (bg === null || tx === null) return res.status(400).json({ error: 'Cor inválida: use o seletor de cor (ex.: #0d0b09).' });
+  const font = font_family !== undefined ? safeFont(font_family) : undefined;
+  if (font_family !== undefined && !font) return res.status(400).json({ error: 'Fonte inválida. Escolha uma das fontes do editor.' });
+  const oldLogo = logo !== undefined ? (db.prepare('SELECT logo_url FROM restaurants WHERE id=?').get(id) || {}).logo_url : null;
   if (name) db.prepare('UPDATE restaurants SET name=? WHERE id=?').run(String(name).trim().slice(0, 120), id);
   if (color_primary) db.prepare('UPDATE restaurants SET color_primary=? WHERE id=?').run(safeColor(color_primary, '#1f6f5c'), id);
   if (color_accent) db.prepare('UPDATE restaurants SET color_accent=? WHERE id=?').run(safeColor(color_accent, '#c4a35a'), id);
-  if (logo !== undefined) db.prepare('UPDATE restaurants SET logo_url=? WHERE id=?').run(logo, id);
+  if (bg !== undefined) db.prepare('UPDATE restaurants SET color_background=? WHERE id=?').run(bg, id);
+  if (tx !== undefined) db.prepare('UPDATE restaurants SET color_text=? WHERE id=?').run(tx, id);
+  if (font !== undefined) db.prepare('UPDATE restaurants SET font_family=? WHERE id=?').run(font, id);
+  if (logo !== undefined) { db.prepare('UPDATE restaurants SET logo_url=? WHERE id=?').run(logo, id); if (oldLogo && oldLogo !== logo) cleanupUploadIfUnreferenced(oldLogo); }
   if (mode === 'mesa' || mode === 'delivery') db.prepare('UPDATE restaurants SET mode=? WHERE id=?').run(mode, id);
   if (staff_pin) db.prepare('UPDATE restaurants SET staff_pin_hash=? WHERE id=?').run(bcrypt.hashSync(String(staff_pin), 10), id);
   res.json({ ok: true });
+});
+
+// ---------- upload de foto do dono (logo / prato) ----------
+// POST /api/restaurants/:id/upload  {kind:'logo'|'dish', dish_id?, apply?, image_base64|data_url}
+// Só o DONO daquele restaurante (token de dono + owner_user_id). Equipe,
+// cliente e outro dono recebem 403/401. A foto é validada pelos bytes,
+// salva em UPLOAD_DIR/<restaurant_id>/ com nome aleatório do servidor e
+// devolvida como /uploads/<id>/<arquivo> — é essa URL que o painel grava
+// em logo_url/photo_url ao salvar (URL externa continua funcionando).
+// Com apply:true (logo) ou dish_id (prato existente), já grava na hora.
+app.post('/api/restaurants/:id/upload', authOwner, (req, res) => {
+  const id = Number(req.params.id);
+  if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Este restaurante não é seu.' });
+  if (rateGuard(req, res, 'upload', String(id), 120)) return;
+  rateHit(req, 'upload', String(id));
+  const b = req.body || {};
+  const kind = b.kind === 'logo' ? 'logo' : b.kind === 'dish' ? 'dish' : null;
+  if (!kind) return res.status(400).json({ error: 'Informe se a foto é da logo ou de um prato.' });
+  let dish = null;
+  if (b.dish_id !== undefined && b.dish_id !== null && b.dish_id !== '') {
+    dish = db.prepare('SELECT id, photo_url FROM dishes WHERE id=? AND restaurant_id=?').get(Number(b.dish_id), id);
+    if (!dish) return res.status(404).json({ error: 'Prato não encontrado neste restaurante.' });
+  }
+  let b64 = String(b.image_base64 || b.data_url || '');
+  const dataUrl = b64.match(/^data:image\/[a-z0-9.+-]+;base64,(.*)$/is);
+  if (dataUrl) b64 = dataUrl[1];
+  b64 = b64.replace(/\s+/g, '');
+  if (!b64 || b64.length > Math.ceil(UPLOAD_MAX_BYTES * 4 / 3) + 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+    return res.status(400).json({ error: 'Foto inválida ou grande demais (máximo 5 MB). Escolha outra foto.' });
+  }
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length || buf.length > UPLOAD_MAX_BYTES) {
+    return res.status(413).json({ error: 'Foto grande demais (máximo 5 MB). Escolha outra foto.' });
+  }
+  const img = detectImage(buf);
+  if (!img) return res.status(400).json({ error: 'Isso não é uma foto válida. Envie uma imagem JPEG, PNG, WebP ou GIF da galeria.' });
+  if (img.error) return res.status(400).json({ error: img.error });
+  const usage = uploadUsage(id);
+  if (usage.files >= UPLOAD_MAX_FILES || usage.bytes + buf.length > UPLOAD_MAX_TOTAL) {
+    return res.status(413).json({ error: 'Limite de fotos deste restaurante atingido. Apague pratos/fotos antigas e tente de novo.' });
+  }
+  const dir = uploadDirFor(id);
+  fs.mkdirSync(dir, { recursive: true });
+  const name = crypto.randomBytes(16).toString('hex') + '.' + img.ext;
+  try { fs.writeFileSync(path.join(dir, name), buf, { flag: 'wx' }); }
+  catch { return res.status(500).json({ error: 'Não foi possível salvar a foto agora. Tente de novo.' }); }
+  const url = '/uploads/' + id + '/' + name;
+  let applied = false;
+  if (kind === 'logo' && b.apply) {
+    const old = (db.prepare('SELECT logo_url FROM restaurants WHERE id=?').get(id) || {}).logo_url;
+    db.prepare('UPDATE restaurants SET logo_url=? WHERE id=?').run(url, id);
+    if (old && old !== url) cleanupUploadIfUnreferenced(old);
+    applied = true;
+  } else if (kind === 'dish' && dish) {
+    db.prepare('UPDATE dishes SET photo_url=? WHERE id=? AND restaurant_id=?').run(url, dish.id, id);
+    if (dish.photo_url && dish.photo_url !== url) cleanupUploadIfUnreferenced(dish.photo_url);
+    applied = true;
+  }
+  res.json({ ok: true, url, kind, applied, bytes: buf.length, width: img.width || null, height: img.height || null });
+});
+// Foto enviada, pública para o cardápio mostrar. Nome estrito (32 hex +
+// extensão de imagem) e pasta do restaurante: sem travessia de caminho,
+// sem listar pasta, sem servir outro tipo de arquivo.
+app.get('/uploads/:rid/:file', (req, res) => {
+  const rid = String(req.params.rid || ''), file = String(req.params.file || '');
+  if (!/^\d+$/.test(rid) || !/^[a-f0-9]{32}\.(jpg|png|webp|gif)$/.test(file)) {
+    return res.status(404).json({ error: 'Foto não encontrada.' });
+  }
+  const full = path.join(UPLOAD_DIR, rid, file);
+  if (!full.startsWith(path.join(UPLOAD_DIR, rid) + path.sep) || !fs.existsSync(full)) {
+    return res.status(404).json({ error: 'Foto não encontrada.' });
+  }
+  res.setHeader('Content-Type', UPLOAD_TYPES[file.split('.').pop()]);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Content-Disposition', 'inline');
+  res.sendFile(full);
 });
 
 // ---------- pratos e mesas (dono) ----------
@@ -780,12 +966,15 @@ app.put('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
   if (!Number.isFinite(price) || price < 0 || price > 100000000) return res.status(400).json({ error: 'Preço inválido.' });
   db.prepare('UPDATE dishes SET name=?, description=?, price_cents=?, promo_price_cents=?, photo_url=?, video_url=?, category=?, active=? WHERE id=?')
     .run(String(d.name ?? cur.name).trim().slice(0, 160) || cur.name, String(d.description ?? cur.description).slice(0, 600), price, d.promo_price_cents !== undefined ? Math.max(0, Math.round(Number(d.promo_price_cents || 0)) || 0) : cur.promo_price_cents, photo, video, String(d.category ?? cur.category).trim().slice(0, 60) || 'Pratos', d.active !== undefined ? (d.active ? 1 : 0) : cur.active, dishId);
+  if (cur.photo_url && cur.photo_url !== photo) cleanupUploadIfUnreferenced(cur.photo_url);
   res.json({ ok: true });
 });
 app.delete('/api/restaurants/:id/dishes/:dishId', authOwner, (req, res) => {
   const id = Number(req.params.id), dishId = Number(req.params.dishId);
   if (!checkRestaurantAccess(req, id)) return res.status(403).json({ error: 'Sem acesso.' });
+  const cur = db.prepare('SELECT photo_url FROM dishes WHERE id=? AND restaurant_id=?').get(dishId, id);
   db.prepare('DELETE FROM dishes WHERE id=? AND restaurant_id=?').run(dishId, id);
+  if (cur && cur.photo_url) cleanupUploadIfUnreferenced(cur.photo_url);
   res.json({ ok: true });
 });
 app.get('/api/restaurants/:id/tables', authOwner, (req, res) => {
@@ -1273,7 +1462,7 @@ app.get('/api/public/r/:slug/orders/:orderId', (req, res) => {
     items: full.items, history: full.history,
   };
   res.json({
-    restaurant: { name: r.name, slug: r.slug, logo_url: r.logo_url, color_primary: r.color_primary, color_accent: r.color_accent, mode: r.mode },
+    restaurant: { name: r.name, slug: r.slug, logo_url: r.logo_url, color_primary: r.color_primary, color_accent: r.color_accent, color_background: r.color_background, color_text: r.color_text, font_family: r.font_family, mode: r.mode },
     order,
   });
 });
@@ -1427,6 +1616,7 @@ app.delete('/api/admin/restaurants/:id', authAdmin, (req, res) => {
     return res.status(400).json({ error: 'Confirmação incorreta: digite o nome exato do restaurante para apagar.' });
   }
   db.prepare('DELETE FROM restaurants WHERE id=?').run(id);
+  try { fs.rmSync(uploadDirFor(id), { recursive: true, force: true }); } catch {}
   res.json({ ok: true, deleted: { id: r.id, slug: r.slug, name: r.name } });
 });
 

@@ -191,7 +191,8 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
  const utm={source:q.get('utm_source')||'',medium:q.get('utm_medium')||'',campaign:q.get('utm_campaign')||''};
  try{sessionStorage.setItem('mf_utm',JSON.stringify(utm));}catch(e){}
  fetch('/api/public/r/'+slug+'/visit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(utm)}).catch(()=>{});
- if(d.restaurant.color_primary){const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=d.restaurant.color_primary;}
+ // Tema visual deste restaurante (logo, cores e fonte do editor do dono).
+ mfApplyTheme(d.restaurant);
  $('#rname').textContent=restaurantName;
  isDelivery=d.restaurant.mode==='delivery';
  isBlocked=!!d.restaurant.blocked;
@@ -204,7 +205,7 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
    document.body.classList.add('delivery');
    $('#mesaSel').hidden=true; $('#callbar').hidden=true; $('#call').hidden=true; $('#bill').hidden=true;
    $('#deliveryBadge').hidden=false; if(!isBlocked) $('#send').textContent='Ver pedido (0)';
-   if(d.restaurant.logo_url){const l=$('#rlogo'); l.src=d.restaurant.logo_url; l.hidden=false;}
+   // logo aparece abaixo, para delivery e mesas
    // Experiência estilo app de delivery — SÓ para a Nobre Smash.
    // Bar do Rubinho e outros restaurantes não entram aqui.
    if(slug==='nobre-smash'){
@@ -214,6 +215,7 @@ async function load(){const d=await api('/api/public/r/'+slug); restaurantName=d
      $('#searchWrap').hidden=false;
    }
  } else { $('#mesaSel').textContent=mesa; }
+ if(d.restaurant.logo_url){const l=$('#rlogo'); l.src=d.restaurant.logo_url; l.hidden=false;}
  dishes=d.dishes;
  readFavs();
  await restoreCustomer(); renderAuth();
