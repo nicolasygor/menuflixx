@@ -7,8 +7,34 @@ const api = async (path, opts = {}) => {
   return data;
 };
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const getToken = (k = 'mf_token') => localStorage.getItem(k);
-const setToken = (k, v) => v ? localStorage.setItem(k, v) : localStorage.removeItem(k);
+// Sessão do DONO (mf_token) fica só na aba (sessionStorage), igual à
+// Bella Agenda: fechou a aba/navegador, precisa entrar de novo — token
+// de dono não fica salvo no aparelho. Token antigo em localStorage é
+// apagado e não abre painel. Equipe (mf_staff_*) e cliente continuam
+// no aparelho, com validade curta e revogação no servidor.
+const getToken = (k = 'mf_token') => {
+  if (k === 'mf_token') {
+    try { localStorage.removeItem('mf_token'); } catch (e) {}
+    try { return sessionStorage.getItem(k); } catch (e) { return null; }
+  }
+  return localStorage.getItem(k);
+};
+const setToken = (k, v) => {
+  if (k === 'mf_token') {
+    try { localStorage.removeItem('mf_token'); } catch (e) {}
+    try { v ? sessionStorage.setItem(k, v) : sessionStorage.removeItem(k); } catch (e) {}
+    return;
+  }
+  v ? localStorage.setItem(k, v) : localStorage.removeItem(k);
+};
+// Sair de verdade: avisa o servidor (que revoga os tokens antigos) e
+// limpa a aba. Sem rede, limpa local do mesmo jeito.
+const mfOwnerLogout = async (destino) => {
+  const t = getToken('mf_token');
+  setToken('mf_token', null);
+  if (t) { try { await api('/api/auth/logout', { method: 'POST', token: t }); } catch (e) {} }
+  if (destino) location.href = destino; else location.reload();
+};
 // "Voltar" é voltar para a página anterior, como o botão voltar do
 // navegador — NÃO é ir para a página inicial e NUNCA desloga (não
 // apaga token de equipe, dono nem cliente; só o botão "Sair" desloga,

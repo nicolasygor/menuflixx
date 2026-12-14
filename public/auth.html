@@ -1,13 +1,91 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Entrar — MenuFlixx</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/platform.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
-<body class="platform"><div class="wrap"><header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div><h1>Entrar no MenuFlixx</h1></header>
-<div class="card auth-card"><label>E-mail</label><input id="email" type="email" placeholder="voce@restaurante.com.br">
-<label>Senha (mín. 8 caracteres)</label><input id="pass" type="password">
-<div class="row"><button id="login">Entrar</button><button id="signup" class="ghost">Criar conta</button></div>
-<p id="msg" class="muted"></p></div>
-<p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <a href="/privacidade.html">Privacidade</a></p></div>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Entrar — MenuFlixx</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/platform.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#f4e2cc"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
+<body class="platform"><div class="wrap auth-shell">
+  <!-- Entrada limpa, igual à Bella Agenda: marca, título curto e
+       botões grandes embaixo, ao alcance do polegar. Sem abas.
+       Sem botão de Google: o MenuFlixx não tem login Google ligado,
+       então nada de botão falso. -->
+  <header class="platform-hero auth-hero">
+    <div class="brand-mark" aria-hidden="true">M</div>
+    <h1>MenuFlixx</h1>
+    <p class="muted auth-sub">Cardápio em vídeo para o seu restaurante.<br>Entre para cuidar do seu painel.</p>
+  </header>
+
+  <div id="authChoice" class="auth-actions">
+    <button type="button" class="auth-big" id="choiceLogin">Continuar com e-mail <span class="auth-last" id="lastLogin" hidden>Último usado</span></button>
+    <button type="button" class="auth-big ghost" id="choiceSignup">Criar conta <span class="auth-last" id="lastSignup" hidden>Último usado</span></button>
+  </div>
+
+  <form id="authForm" class="card auth-card auth-form" hidden novalidate>
+    <button type="button" class="auth-back" id="authBack">← Voltar</button>
+    <h2 id="authTitle">Entrar</h2>
+    <label for="email">E-mail</label>
+    <input id="email" type="email" placeholder="voce@restaurante.com.br" autocomplete="email">
+    <label for="pass">Senha</label>
+    <input id="pass" type="password" placeholder="Mínimo 8 caracteres" autocomplete="current-password">
+    <label id="termsWrap" class="auth-terms" hidden>
+      <input id="terms" type="checkbox">
+      <span>Li e aceito os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</span>
+    </label>
+    <p id="msg" class="muted auth-msg" role="status"></p>
+    <button type="submit" class="auth-big" id="authSubmit">Entrar</button>
+    <p class="auth-switch muted"><span id="switchText">Ainda não tem conta?</span> <a href="#" id="switchMode">Criar conta</a></p>
+  </form>
+
+  <p class="auth-foot muted"><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <a href="/termos.html">Termos</a> · <a href="/privacidade.html">Privacidade</a></p>
+</div>
 <script src="/app.js"></script><script>
-async function go(mode){const email=$('#email').value, password=$('#pass').value;
- try{const d=await api(mode==='login'?'/api/auth/login':'/api/auth/signup',{method:'POST',body:{email,password}}); setToken('mf_token',d.token); location.href='/dashboard.html';}
- catch(e){$('#msg').textContent=e.message;}}
-$('#login').onclick=()=>go('login'); $('#signup').onclick=()=>go('signup');
+let mode = 'login';
+const $id = (id) => document.getElementById(id);
+// Etiqueta "Último usado" no botão que funcionou por último neste aparelho.
+try {
+  const last = localStorage.getItem('mf_last_auth_mode');
+  if (last === 'login') $id('lastLogin').hidden = false;
+  if (last === 'signup') $id('lastSignup').hidden = false;
+} catch (e) {}
+function openForm(m) {
+  mode = m;
+  $id('authChoice').hidden = true;
+  const form = $id('authForm');
+  form.hidden = false;
+  form.classList.remove('auth-form-in'); void form.offsetWidth; form.classList.add('auth-form-in');
+  $id('authTitle').textContent = m === 'signup' ? 'Criar conta' : 'Entrar';
+  $id('authSubmit').textContent = m === 'signup' ? 'Criar conta' : 'Entrar';
+  $id('termsWrap').hidden = m !== 'signup';
+  $id('pass').autocomplete = m === 'signup' ? 'new-password' : 'current-password';
+  $id('switchText').textContent = m === 'signup' ? 'Já tem conta?' : 'Ainda não tem conta?';
+  $id('switchMode').textContent = m === 'signup' ? 'Entrar' : 'Criar conta';
+  $id('msg').textContent = '';
+  $id('email').focus();
+}
+function closeForm() {
+  $id('authForm').hidden = true;
+  $id('authChoice').hidden = false;
+  $id('msg').textContent = '';
+}
+$id('choiceLogin').onclick = () => openForm('login');
+$id('choiceSignup').onclick = () => openForm('signup');
+$id('authBack').onclick = closeForm;
+$id('switchMode').onclick = (e) => { e.preventDefault(); openForm(mode === 'signup' ? 'login' : 'signup'); };
+$id('authForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $id('email').value.trim(), password = $id('pass').value;
+  const btn = $id('authSubmit');
+  if (mode === 'signup' && !$id('terms').checked) {
+    $id('msg').textContent = 'Para criar a conta, aceite os Termos de Uso e a Política de Privacidade.';
+    return;
+  }
+  btn.disabled = true;
+  $id('msg').textContent = '';
+  try {
+    const body = { email, password };
+    if (mode === 'signup') body.terms_accepted = true;
+    const d = await api(mode === 'login' ? '/api/auth/login' : '/api/auth/signup', { method: 'POST', body });
+    try { localStorage.setItem('mf_last_auth_mode', mode); } catch (err) {}
+    setToken('mf_token', d.token); // sessão do dono: só nesta aba
+    location.href = '/dashboard.html';
+  } catch (err) {
+    $id('msg').textContent = err && err.status ? err.message : 'Sem conexão agora. Tente de novo.';
+    btn.disabled = false;
+  }
+});
 </script><script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script></body></html>

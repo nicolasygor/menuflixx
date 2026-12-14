@@ -118,7 +118,10 @@
     <button id="authSubmit" class="auth-submit">Entrar</button>
     <button id="authSkip" class="ghost auth-skip" type="button" hidden>Ver cardápio sem entrar →</button>
     <button id="authCancel" class="ghost auth-cancel">Voltar</button>
-    <p class="muted" style="text-align:center;font-size:13px">Ao criar a conta, você concorda com a <a href="/privacidade.html" target="_blank" rel="noopener">política de privacidade</a>.</p>
+    <label id="signupTermsWrap" hidden style="display:flex;gap:10px;align-items:flex-start;text-align:left;font-size:14px;line-height:1.45;margin:10px 0">
+      <input id="auTerms" type="checkbox" style="width:20px;height:20px;flex:0 0 auto;margin-top:1px">
+      <span>Li e aceito os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</span>
+    </label>
   </div>
 </div>
 
@@ -319,7 +322,7 @@ const welcomeKey=()=>'mf_welcome_dismissed_'+slug;
 function welcomeDismissed(){try{return localStorage.getItem(welcomeKey())==='1';}catch(e){return true;}}
 function dismissWelcome(){try{localStorage.setItem(welcomeKey(),'1');}catch(e){}}
 function maybeShowWelcome(){if(customer) return; if(welcomeDismissed()) return; openAuth({welcome:true});}
-function setAuthMode(m){authMode=m; $('#tabLogin').classList.toggle('active',m==='login'); $('#tabSignup').classList.toggle('active',m==='signup'); $('#authTitle').textContent=welcomeMode?'Bem-vindo(a)!':(m==='signup'?'Criar sua conta':'Entrar na sua conta'); $('#authSub').textContent=welcomeMode?(m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Entre para ver seus favoritos, endereço e pedidos — ou continue sem entrar.'):(m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Bem-vindo de volta! Entre para ver seus favoritos e pedidos.'); $('#authForgot').hidden=m!=='login'; $('#signupNameWrap').hidden=m!=='signup'; $('#signupPhoneWrap').hidden=m!=='signup'; $('#authSubmit').textContent=m==='signup'?'Criar conta':'Entrar'; $('#authMsg').textContent='';}
+function setAuthMode(m){authMode=m; $('#tabLogin').classList.toggle('active',m==='login'); $('#tabSignup').classList.toggle('active',m==='signup'); $('#authTitle').textContent=welcomeMode?'Bem-vindo(a)!':(m==='signup'?'Criar sua conta':'Entrar na sua conta'); $('#authSub').textContent=welcomeMode?(m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Entre para ver seus favoritos, endereço e pedidos — ou continue sem entrar.'):(m==='signup'?'Crie sua conta e guarde seus favoritos, endereço e pedidos.':'Bem-vindo de volta! Entre para ver seus favoritos e pedidos.'); $('#authForgot').hidden=m!=='login'; $('#signupNameWrap').hidden=m!=='signup'; $('#signupPhoneWrap').hidden=m!=='signup'; $('#signupTermsWrap').hidden=m!=='signup'; $('#authSubmit').textContent=m==='signup'?'Criar conta':'Entrar'; $('#authMsg').textContent='';}
 function openAuth(opts){welcomeMode=!!(opts&&opts.welcome); $('#authSkip').hidden=!welcomeMode; setAuthMode(authMode); const l=$('#rlogo'), logo=$('#authLogo'); if(l && l.src && !l.hidden){logo.src=l.src; logo.hidden=false; $('#authAvatar').hidden=true;} else {logo.hidden=true; $('#authAvatar').hidden=false;} $('#authModal').hidden=false;}
 function closeAuth(){if(welcomeMode){dismissWelcome(); welcomeMode=false; $('#authSkip').hidden=true;} $('#authModal').hidden=true;}
 async function submitAuth(){
@@ -328,7 +331,8 @@ async function submitAuth(){
  try{
   if(authMode==='signup'){
    const name=$('#auName').value.trim(), phone=$('#auPhone').value.trim();
-   const d=await api('/api/customers/signup',{method:'POST',body:{name,email,password:pass,phone}});
+   if(!$('#auTerms').checked){$('#authMsg').textContent='Para criar a conta, aceite os Termos de Uso e a Política de Privacidade.'; return;}
+   const d=await api('/api/customers/signup',{method:'POST',body:{name,email,password:pass,phone,terms_accepted:true}});
    saveCustomer(d.token,d.customer);
   }else{
    const d=await api('/api/customers/login',{method:'POST',body:{email,password:pass}});
@@ -339,7 +343,7 @@ async function submitAuth(){
   if(isAppDelivery){await loadServerFavs(); renderCats(); renderList();}
  }catch(e){$('#authMsg').textContent=e.message;}
 }
-function logout(){saveCustomer(''); readFavs(); renderCats(); renderList();}
+function logout(){const t=customerToken; saveCustomer(''); readFavs(); renderCats(); renderList(); if(t) api('/api/customers/logout',{method:'POST',token:t}).catch(()=>{});}
 // ---------- histórico do cliente neste restaurante ----------
 const STATUS_LABEL={recebido:'Recebido',preparando:'Preparando',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue',cancelado:'Cancelado',attended:'Atendido',open:'Recebido'};
 async function openHistory(){

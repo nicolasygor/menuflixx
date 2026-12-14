@@ -10,7 +10,7 @@
 <!-- Seções internas não ficam neste arquivo: só o servidor
      entrega, e só para o administrador da plataforma. -->
 <div id="adminSections"></div>
-<p class="muted"><a href="/privacidade.html">Privacidade</a></p></div>
+<p class="muted"><a href="/termos.html">Termos</a> · <a href="/privacidade.html">Privacidade</a></p></div>
 <script src="/app.js"></script>
 <script>
 // Página pública: só o cartão "Para o restaurante". Mas quem já está
@@ -54,7 +54,7 @@
     var isAdmin = !!(user && user.role === 'admin');
     var links = [{ href: '/dashboard.html', label: 'Meu painel', primary: true }];
     if (isAdmin) links.push({ href: '/admin.html', label: 'Área do administrador' });
-    links.push({ label: 'Sair', onclick: function () { setToken('mf_token', null); location.reload(); } });
+    links.push({ label: 'Sair', onclick: function () { mfOwnerLogout(); } });
     addSession(unconfirmed
       ? 'Há uma sessão de dono salva neste aparelho, mas não consegui confirmar agora. Você não foi deslogado.'
       : 'Conta de ' + (isAdmin ? 'administrador da plataforma' : 'dono de restaurante') + ': ' + user.email, links);

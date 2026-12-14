@@ -230,6 +230,70 @@ body.platform #list .card,body.platform #list table{width:100%}
   body.platform button{padding:12px 18px}
   body.platform .rep-stats{grid-template-columns:repeat(2,1fr)}
 }
+/* ---------- movimento: entrada suave e escalonada ----------
+   Blocos sobem desvanecendo, um atrás do outro, sem pulo e sem
+   travar o toque. Modais e ajuda ficam de fora da cascata (são
+   fixos na tela). Quem prefere menos movimento não vê animação. */
+@view-transition{navigation:auto}
+@keyframes pf-rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
+@keyframes pf-fade{from{opacity:0}to{opacity:1}}
+@keyframes pf-brand{0%{opacity:0;transform:translateY(10px) scale(.96)}100%{opacity:1;transform:translateY(0) scale(1)}}
+body.platform .wrap>*:not(.modal):not(.admin-modal-overlay):not(.help-fab):not(.help-panel){
+  animation:pf-rise .55s cubic-bezier(.22,.8,.32,1) backwards;
+}
+body.platform .wrap>*:nth-child(1){animation-delay:.02s}
+body.platform .wrap>*:nth-child(2){animation-delay:.09s}
+body.platform .wrap>*:nth-child(3){animation-delay:.16s}
+body.platform .wrap>*:nth-child(4){animation-delay:.23s}
+body.platform .wrap>*:nth-child(5){animation-delay:.30s}
+body.platform .wrap>*:nth-child(6){animation-delay:.37s}
+body.platform .wrap>*:nth-child(n+7){animation-delay:.42s}
+body.platform .brand-mark{animation:pf-brand .6s cubic-bezier(.22,.8,.32,1) backwards}
+body.platform .card{transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}
+body.platform .card:hover{transform:translateY(-2px)}
+body.platform .help-panel{animation:pf-rise .35s cubic-bezier(.22,.8,.32,1) backwards}
+body.platform .admin-modal-card,body.platform .modal-card{animation:pf-rise .35s cubic-bezier(.22,.8,.32,1) backwards}
+body.platform .badge{transition:background .2s ease,color .2s ease}
+body.platform a{transition:color .18s ease}
+
+/* ---------- entrada (login) igual à Bella Agenda ----------
+   Tela limpa: marca e título curto em cima, botões grandes de 60px
+   embaixo para o polegar, Termos/Privacidade pequenos no rodapé. */
+body.platform .auth-shell{display:flex;flex-direction:column;min-height:calc(100dvh - 96px);max-width:520px}
+body.platform .auth-hero{padding-top:10vh;text-align:left}
+body.platform .auth-hero h1{font-size:clamp(38px,10vw,52px)}
+body.platform .auth-sub{font-size:16px;line-height:1.6;margin:0}
+body.platform .auth-actions{margin-top:auto;display:flex;flex-direction:column;gap:12px;padding-top:36px}
+body.platform .auth-big{
+  width:100%;min-height:60px;padding:16px 22px;font-size:17px;border-radius:999px;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+}
+body.platform .auth-last{
+  font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+  background:var(--pf-sky);color:var(--pf-plum-deep);border-radius:999px;padding:3px 9px;
+}
+body.platform button.ghost .auth-last{background:var(--pf-plum);color:var(--pf-cream-soft)}
+body.platform .auth-form{margin-top:auto;width:100%}
+body.platform .auth-form-in{animation:pf-rise .45s cubic-bezier(.22,.8,.32,1) backwards}
+body.platform .auth-back{
+  background:none;box-shadow:none;color:var(--pf-muted);padding:6px 2px;font-size:15px;
+}
+body.platform .auth-back:hover{transform:none;filter:none;box-shadow:none;color:var(--pf-plum)}
+body.platform .auth-form h2{font-size:26px;margin:4px 0 14px}
+body.platform .auth-form input{margin:6px 0 14px}
+body.platform .auth-terms{
+  display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5;
+  color:var(--pf-text);font-weight:500;margin:4px 0 12px;cursor:pointer;
+}
+body.platform .auth-terms input{width:20px;height:20px;flex:0 0 auto;margin:1px 0 0;accent-color:var(--pf-plum)}
+body.platform .auth-msg{min-height:22px;margin:2px 0 10px}
+body.platform .auth-switch{text-align:center;margin:14px 0 0;font-size:15px}
+body.platform .auth-foot{text-align:center;font-size:14px;margin:22px 0 0}
+
+@media (max-width:640px){
+  body.platform .auth-hero{padding-top:7vh}
+  body.platform .auth-shell{min-height:calc(100dvh - 80px)}
+}
 @media (prefers-reduced-motion:reduce){
-  body.platform *{transition:none !important}
+  body.platform *{transition:none !important;animation:none !important}
 }

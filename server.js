@@ -44,6 +44,13 @@ const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(path.dirname(DB_PATH), 'u
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 console.log(`[menuflixx] Uploads: ${UPLOAD_DIR}`);
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const EM_PRODUCAO = !!(process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_PROJECT_ID);
+if (EM_PRODUCAO && String(process.env.SESSION_SECRET || '').length < 32) {
+  // Igual à Bella Agenda: em produção, segredo de sessão curto/ausente
+  // não sobe — token assinado com segredo fraco é sessão forjável.
+  console.error('[menuflixx] SESSION_SECRET ausente ou com menos de 32 caracteres em produção. Defina um segredo longo nas variáveis do Railway e faça deploy de novo.');
+  process.exit(1);
+}
 if (!process.env.SESSION_SECRET) console.log('[menuflixx] SESSION_SECRET não definido — gerado um temporário para esta execução. Defina um fixo em produção.');
 
 const db = new DatabaseSync(DB_PATH);
@@ -189,6 +196,17 @@ for (const [table, col, def] of [
   // (iFood): o MenuFlixx não calcula rota, só guarda e mostra o tempo.
   ['orders', 'estimated_minutes', 'INTEGER'],
   ['dishes', 'promo_price_cents', 'INTEGER NOT NULL DEFAULT 0'],
+  // Versão de sessão: sair da conta (ou trocar o PIN da equipe) sobe a
+  // versão e TODOS os tokens antigos daquele papel morrem na hora,
+  // mesmo dentro da validade — igual à Bella Agenda.
+  ['users', 'session_version', 'INTEGER NOT NULL DEFAULT 1'],
+  ['customers', 'session_version', 'INTEGER NOT NULL DEFAULT 1'],
+  ['restaurants', 'staff_session_version', 'INTEGER NOT NULL DEFAULT 1'],
+  // Aceite dos Termos/Privacidade no cadastro (versão + quando).
+  ['users', 'terms_version', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'terms_accepted_at', "TEXT NOT NULL DEFAULT ''"],
+  ['customers', 'terms_version', "TEXT NOT NULL DEFAULT ''"],
+  ['customers', 'terms_accepted_at', "TEXT NOT NULL DEFAULT ''"],
 ]) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
@@ -336,11 +354,23 @@ function slugify(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'restaurante';
 }
-// Token assinado (HMAC) COM expiração: dono 7 dias, equipe e cliente
-// 30 dias. Token sem exp (emitido por versão antiga) é recusado — todo
-// mundo faz login de novo uma vez após o deploy, de propósito: token
-// vazado não pode valer para sempre.
-const TOKEN_TTL = { owner: 7 * 24 * 3600, staff: 30 * 24 * 3600, customer: 30 * 24 * 3600 };
+// Token assinado (HMAC) COM expiração curta, igual à Bella Agenda:
+// dono, equipe e cliente valem no máximo 7 dias (o token do dono ainda
+// fica só na aba do navegador — ver public/app.js). Token sem exp ou
+// sem versão de sessão (sv) é recusado — todo mundo faz login de novo
+// uma vez após este deploy, de propósito: token vazado não pode valer
+// para sempre, e sair da conta revoga os tokens antigos (sv sobe).
+const TOKEN_TTL = { owner: 7 * 24 * 3600, staff: 7 * 24 * 3600, customer: 7 * 24 * 3600 };
+const TERMOS_VERSAO = '2026-12-13';
+const TERMOS_ERRO = 'Para criar a conta, aceite os Termos de Uso e a Política de Privacidade.';
+// Log de autenticação sem segredo: evento + e-mail mascarado + IP.
+// Nunca senha, PIN, token ou código — só o suficiente para perceber
+// tentativa de invasão nos logs da hospedagem.
+function authLog(evento, email, req) {
+  const e = String(email || '');
+  const mascarado = e.includes('@') ? e[0] + '***@' + e.split('@')[1] : '';
+  console.log(JSON.stringify({ auth: evento, email: mascarado, ip: (req && req.ip) || '', at: new Date().toISOString() }));
+}
 function signToken(payload) {
   const now = Math.floor(Date.now() / 1000);
   const full = { ...payload, iat: now, exp: now + (TOKEN_TTL[payload.kind] || 3600) };
@@ -364,7 +394,9 @@ function verifyToken(token) {
 // o tempo do bcrypt — dá para enumerar e-mails pelo relógio.
 const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
 function passwordOk(password, hash) {
-  return bcrypt.compareSync(String(password || ''), hash || DUMMY_HASH) && !!hash;
+  const p = String(password || '');
+  if (p.length > 128) return false; // senha/PIN gigante nem chega ao bcrypt
+  return bcrypt.compareSync(p, hash || DUMMY_HASH) && !!hash;
 }
 // PIN da equipe: mínimo 6 dígitos, sem sequência óbvia (123456, 654321),
 // sem dígito repetido (111111) e sem padrão repetido (121212, 123123).
@@ -421,8 +453,8 @@ function authOwner(req, res, next) {
   if (!p || p.kind !== 'owner' || !p.user_id) return res.status(401).json({ error: 'Login necessário.' });
   // Papel vem do BANCO, não do token: conta apagada/rebaixada perde o
   // acesso na hora, mesmo com token ainda válido.
-  const u = db.prepare('SELECT id, email, role FROM users WHERE id=?').get(p.user_id);
-  if (!u) return res.status(401).json({ error: 'Login necessário.' });
+  const u = db.prepare('SELECT id, email, role, session_version FROM users WHERE id=?').get(p.user_id);
+  if (!u || p.sv !== u.session_version) return res.status(401).json({ error: 'Login necessário.' });
   req.user = { ...p, email: u.email, role: u.role }; next();
 }
 // Admin da plataforma: login de dono + papel admin no banco. Quando
@@ -441,8 +473,8 @@ function authAdmin(req, res, next) {
 function authStaffOrOwner(req, res, next) {
   const p = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
   if (!p || p.kind !== 'staff' || !p.restaurant_id) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
-  const r = db.prepare('SELECT id FROM restaurants WHERE id=?').get(p.restaurant_id);
-  if (!r) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
+  const r = db.prepare('SELECT id, staff_session_version FROM restaurants WHERE id=?').get(p.restaurant_id);
+  if (!r || p.sv !== r.staff_session_version) return res.status(401).json({ error: 'Acesso da equipe: senha necessária ou incorreta.' });
   req.staff = p; next();
 }
 // Cliente (quem pede no cardápio): token kind 'customer', assinado com
@@ -451,8 +483,8 @@ function authStaffOrOwner(req, res, next) {
 function authCustomer(req, res, next) {
   const p = verifyToken((req.headers.authorization || '').replace(/^Bearer /i, ''));
   if (!p || p.kind !== 'customer' || !p.customer_id) return res.status(401).json({ error: 'Faça login para continuar.' });
-  const c = db.prepare('SELECT id FROM customers WHERE id=?').get(p.customer_id);
-  if (!c) return res.status(401).json({ error: 'Faça login para continuar.' });
+  const c = db.prepare('SELECT id, session_version FROM customers WHERE id=?').get(p.customer_id);
+  if (!c || p.sv !== c.session_version) return res.status(401).json({ error: 'Faça login para continuar.' });
   req.customer = p; next();
 }
 function customerPublic(c) { return { id: c.id, name: c.name, email: c.email, phone: c.phone || '', address: c.address || '' }; }
@@ -652,16 +684,27 @@ app.post('/api/auth/signup', (req, res) => {
   rateHit(req, 'owner-signup', '');
   if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 254) return res.status(400).json({ error: 'E-mail inválido.' });
   if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'A senha precisa ter de 8 a 128 caracteres.' });
+  if ((req.body || {}).terms_accepted !== true) return res.status(400).json({ error: TERMOS_ERRO });
   const hash = bcrypt.hashSync(password, 10); // hash antes da checagem: tempo parecido nos dois caminhos
   const isFirstUser = !db.prepare('SELECT id FROM users LIMIT 1').get();
+  // E-mail do administrador não pode ser "reservado" por um estranho:
+  // ele só nasce como primeiro usuário da base (fluxo de instalação).
+  // Depois disso, cadastro com esse e-mail responde genérico, igual a
+  // duplicado — sem confirmar se a conta existe.
+  const adminEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  if (adminEmail && email === adminEmail && !isFirstUser) {
+    authLog('owner-signup-admin-email-bloqueado', email, req);
+    return res.status(400).json({ error: 'Não foi possível criar a conta com este e-mail. Se você já tem conta, faça login.' });
+  }
   const role = (isFirstUser && process.env.ADMIN_EMAIL && email === process.env.ADMIN_EMAIL.toLowerCase()) ? 'admin' : 'owner';
   let info;
   try {
-    info = db.prepare('INSERT INTO users (email, password_hash, role) VALUES (?,?,?)').run(email, hash, role);
+    info = db.prepare("INSERT INTO users (email, password_hash, role, terms_version, terms_accepted_at) VALUES (?,?,?,?,datetime('now'))").run(email, hash, role, TERMOS_VERSAO);
   } catch {
     return res.status(400).json({ error: 'Não foi possível criar a conta com este e-mail. Se você já tem conta, faça login.' });
   }
-  const token = signToken({ kind: 'owner', user_id: Number(info.lastInsertRowid), role });
+  authLog('owner-signup', email, req);
+  const token = signToken({ kind: 'owner', user_id: Number(info.lastInsertRowid), role, sv: 1 });
   res.json({ token, user: { id: Number(info.lastInsertRowid), email, role } });
 });
 app.post('/api/auth/login', (req, res) => {
@@ -670,11 +713,21 @@ app.post('/api/auth/login', (req, res) => {
   const u = db.prepare('SELECT * FROM users WHERE email=?').get(email);
   if (!passwordOk((req.body || {}).password, u && u.password_hash)) {
     rateHit(req, 'owner-login', email); rateHit(req, 'owner-login-ip', '');
+    authLog('owner-login-falha', email, req);
     return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
   }
   rateClear(req, 'owner-login', email);
-  const token = signToken({ kind: 'owner', user_id: u.id, role: u.role });
+  authLog('owner-login', email, req);
+  const token = signToken({ kind: 'owner', user_id: u.id, role: u.role, sv: u.session_version });
   res.json({ token, user: { id: u.id, email: u.email, role: u.role } });
+});
+// Sair revoga de verdade: a versão de sessão sobe e todo token de dono
+// emitido antes morre na hora, em qualquer aparelho — não é só apagar
+// o token deste navegador.
+app.post('/api/auth/logout', authOwner, (req, res) => {
+  db.prepare('UPDATE users SET session_version=session_version+1 WHERE id=?').run(req.user.user_id);
+  authLog('owner-logout', req.user.email, req);
+  res.json({ ok: true });
 });
 app.get('/api/auth/me', authOwner, (req, res) => {
   const u = db.prepare('SELECT id, email, role FROM users WHERE id=?').get(req.user.user_id);
@@ -695,16 +748,18 @@ app.post('/api/customers/signup', (req, res) => {
   const em = String(email || '').trim().toLowerCase();
   if (!/^\S+@\S+\.\S+$/.test(em) || em.length > 254) return res.status(400).json({ error: 'E-mail inválido.' });
   if (String(password || '').length < 8 || String(password || '').length > 128) return res.status(400).json({ error: 'A senha precisa ter de 8 a 128 caracteres.' });
+  if ((req.body || {}).terms_accepted !== true) return res.status(400).json({ error: TERMOS_ERRO });
   const hash = bcrypt.hashSync(String(password), 10);
   let info;
   try {
-    info = db.prepare('INSERT INTO customers (name, email, password_hash, phone) VALUES (?,?,?,?)')
-      .run(String(name).trim().slice(0, 120), em, hash, String(phone || '').trim().slice(0, 30));
+    info = db.prepare("INSERT INTO customers (name, email, password_hash, phone, terms_version, terms_accepted_at) VALUES (?,?,?,?,?,datetime('now'))")
+      .run(String(name).trim().slice(0, 120), em, hash, String(phone || '').trim().slice(0, 30), TERMOS_VERSAO);
   } catch {
     return res.status(400).json({ error: 'Não foi possível criar a conta com este e-mail. Se você já tem conta, faça login.' });
   }
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(info.lastInsertRowid));
-  res.json({ token: signToken({ kind: 'customer', customer_id: c.id }), customer: customerPublic(c) });
+  authLog('customer-signup', em, req);
+  res.json({ token: signToken({ kind: 'customer', customer_id: c.id, sv: c.session_version }), customer: customerPublic(c) });
 });
 app.post('/api/customers/login', (req, res) => {
   const email = String((req.body || {}).email || '').trim().toLowerCase();
@@ -712,10 +767,16 @@ app.post('/api/customers/login', (req, res) => {
   const c = db.prepare('SELECT * FROM customers WHERE email=?').get(email);
   if (!passwordOk((req.body || {}).password, c && c.password_hash)) {
     rateHit(req, 'customer-login', email); rateHit(req, 'customer-login-ip', '');
+    authLog('customer-login-falha', email, req);
     return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
   }
   rateClear(req, 'customer-login', email);
-  res.json({ token: signToken({ kind: 'customer', customer_id: c.id }), customer: customerPublic(c) });
+  res.json({ token: signToken({ kind: 'customer', customer_id: c.id, sv: c.session_version }), customer: customerPublic(c) });
+});
+// Sair revoga os tokens de cliente antigos (versão de sessão sobe).
+app.post('/api/customers/logout', authCustomer, (req, res) => {
+  db.prepare('UPDATE customers SET session_version=session_version+1 WHERE id=?').run(req.customer.customer_id);
+  res.json({ ok: true });
 });
 app.get('/api/customers/me', authCustomer, (req, res) => {
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(req.customer.customer_id);
@@ -858,7 +919,9 @@ app.put('/api/restaurants/:id', authOwner, (req, res) => {
   if (font !== undefined) db.prepare('UPDATE restaurants SET font_family=? WHERE id=?').run(font, id);
   if (logo !== undefined) { db.prepare('UPDATE restaurants SET logo_url=? WHERE id=?').run(logo, id); if (oldLogo && oldLogo !== logo) cleanupUploadIfUnreferenced(oldLogo); }
   if (mode === 'mesa' || mode === 'delivery') db.prepare('UPDATE restaurants SET mode=? WHERE id=?').run(mode, id);
-  if (staff_pin) db.prepare('UPDATE restaurants SET staff_pin_hash=? WHERE id=?').run(bcrypt.hashSync(String(staff_pin), 10), id);
+  // Trocar o PIN derruba as sessões da equipe já abertas (versão sobe):
+  // quem tinha o PIN antigo não continua dentro com token velho.
+  if (staff_pin) db.prepare('UPDATE restaurants SET staff_pin_hash=?, staff_session_version=staff_session_version+1 WHERE id=?').run(bcrypt.hashSync(String(staff_pin), 10), id);
   res.json({ ok: true });
 });
 
@@ -994,10 +1057,11 @@ function staffLogin(req, res, r, target) {
   if (rateGuard(req, res, 'staff-pin', target, 10) || rateGuard(req, res, 'staff-pin-ip', '', 30)) return;
   if (!passwordOk((req.body || {}).pin, r && r.staff_pin_hash)) {
     rateHit(req, 'staff-pin', target); rateHit(req, 'staff-pin-ip', '');
+    authLog('staff-pin-falha', '', req);
     return res.status(401).json({ error: 'PIN incorreto.' });
   }
   rateClear(req, 'staff-pin', target);
-  res.json({ token: signToken({ kind: 'staff', restaurant_id: r.id }), restaurant: { id: r.id, slug: r.slug, name: r.name } });
+  res.json({ token: signToken({ kind: 'staff', restaurant_id: r.id, sv: r.staff_session_version }), restaurant: { id: r.id, slug: r.slug, name: r.name } });
 }
 app.post('/api/restaurants/:id/staff-login', (req, res) => {
   const id = Number(req.params.id);

@@ -90,7 +90,7 @@ body.platform .help-form button{flex:0 0 auto;padding:12px 16px}
 <button id="create">Criar restaurante</button> <button type="button" class="ghost" onclick="toggleCreateRestaurant(false)">Cancelar</button></div>
 <div class="rep-btns"><button class="ghost" onclick="expandAllRestaurants()">Expandir todos</button><button class="ghost" onclick="collapseAllRestaurants()">Recolher todos</button></div>
 <div id="mine"></div>
-<p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <button class="ghost" onclick="setToken('mf_token',null);location.href='/auth.html'">Sair</button></p></div>
+<p><a href="/" onclick="event.preventDefault();mfGoBack('/')">← Voltar</a> · <button class="ghost" onclick="mfOwnerLogout('/auth.html')">Sair</button></p></div>
 <button type="button" class="help-fab" id="helpFab" aria-expanded="false" aria-controls="helpPanel" hidden>💬 Ajuda / Assistente</button>
 <section class="help-panel" id="helpPanel" role="dialog" aria-modal="false" aria-labelledby="helpTitle" hidden>
  <div class="help-head">
