@@ -1,16 +1,13 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MenuFlixx — cardápio em vídeo</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/platform.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0d0b09"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
-<body class="platform"><div class="wrap">
-<header class="platform-hero"><div class="brand-mark" aria-hidden="true">M</div>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MenuFlixx — cardápio em vídeo</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/platform.css"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#f4e2cc"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"></head>
+<body class="platform"><div class="wrap auth-shell home-shell">
+<header class="platform-hero auth-hero"><div class="brand-mark" aria-hidden="true">M</div>
 <h1>MenuFlixx</h1></header>
-<p class="muted">Cardápio em vídeo para bares e restaurantes. O cliente vê o prato em vídeo, pede na mesa, chama o garçom e pede a conta. A cozinha recebe na hora.</p>
 <div class="card" id="sessionCard" hidden><h2>Você está logado</h2><div id="sessionBody"></div></div>
-<div class="card" id="restaurantCard"><h2>Para o restaurante</h2>
-<p>Crie sua conta, cadastre seu cardápio com fotos e vídeos, e receba pedidos no painel da equipe.</p>
-<div class="row"><a href="/auth.html"><button>Entrar / Criar conta</button></a><a href="/dashboard.html"><button class="ghost">Meu painel</button></a></div></div>
+<div class="auth-actions" id="restaurantCard"><a href="/auth.html"><button class="auth-big">Entrar / Criar conta</button></a><a href="/dashboard.html"><button class="auth-big ghost">Meu painel</button></a></div>
 <!-- Seções internas não ficam neste arquivo: só o servidor
      entrega, e só para o administrador da plataforma. -->
 <div id="adminSections"></div>
-<p class="muted"><a href="/termos.html">Termos</a> · <a href="/privacidade.html">Privacidade</a></p></div>
+<p class="auth-foot muted"><a href="/termos.html">Termos</a> · <a href="/privacidade.html">Privacidade</a></p></div>
 <script src="/app.js"></script>
 <script>
 // Página pública: só o cartão "Para o restaurante". Mas quem já está
@@ -56,8 +53,8 @@
     if (isAdmin) links.push({ href: '/admin.html', label: 'Área do administrador' });
     links.push({ label: 'Sair', onclick: function () { mfOwnerLogout(); } });
     addSession(unconfirmed
-      ? 'Há uma sessão de dono salva neste aparelho, mas não consegui confirmar agora. Você não foi deslogado.'
-      : 'Conta de ' + (isAdmin ? 'administrador da plataforma' : 'dono de restaurante') + ': ' + user.email, links);
+      ? 'Sessão salva neste aparelho.'
+      : (isAdmin ? 'Administrador · ' : 'Dono · ') + user.email, links);
     // Logado como dono, o cartão de "Entrar / Criar conta" some —
     // senão parece que está deslogado.
     restaurantCard.hidden = true;
@@ -85,8 +82,8 @@
       }
       (function (slug, name, unconfirmed, token) {
         addSession(unconfirmed
-          ? 'Há uma sessão do painel da equipe salva neste aparelho, mas não consegui confirmar agora. Você não foi deslogado.'
-          : 'Painel da equipe — ' + name + ': você continua logado, sem precisar do PIN de novo.',
+          ? 'Sessão da equipe salva neste aparelho.'
+          : 'Equipe · ' + name,
         [
           { href: '/painel.html?r=' + encodeURIComponent(slug), label: 'Voltar ao painel da equipe', primary: true },
           { label: 'Sair do painel', onclick: function () {

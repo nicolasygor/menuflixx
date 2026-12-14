@@ -297,3 +297,12 @@ body.platform .auth-foot{text-align:center;font-size:14px;margin:22px 0 0}
 @media (prefers-reduced-motion:reduce){
   body.platform *{transition:none !important;animation:none !important}
 }
+
+/* Entrada (home) clean, igual à Bella: só marca, título curto e
+   botões grandes embaixo. Sem texto explicativo. */
+body.platform .home-shell .auth-actions a{display:block;text-decoration:none}
+body.platform .home-shell #sessionCard{margin-top:36px}
+body.platform .home-shell #sessionCard .row a{flex:1;text-decoration:none}
+body.platform .home-shell #sessionCard .row button{width:100%;min-height:56px;font-size:16px}
+body.platform .home-shell #adminSections{margin-top:16px}
+body.platform .home-shell #adminSections:empty{margin-top:0}
