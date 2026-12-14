@@ -1,121 +1,221 @@
 /* MenuFlixx — visual da PLATAFORMA (só páginas gerais: index, auth,
-   dashboard, admin). Escopo: body.platform.
+   dashboard, admin, privacidade). Escopo: body.platform.
    NÃO toca nos cardápios/painéis dos restaurantes: cardapio.html,
    painel.html e acompanhar.html não carregam este arquivo e não usam
    a classe .platform, por isso Nobre Smash e Bar do Rubinho mantêm
-   exatamente as cores, logos e identidade atuais. */
+   exatamente as cores, logos e identidade atuais.
+
+   Paleta (referência enviada por Nicolas em 13 dez 2026):
+   creme areia #f4e2cc · azul céu suave #bbcbdb · ameixa escuro #4b3e48.
+   Tema claro e sofisticado: fundo creme, cartões marfim, texto ameixa,
+   azul céu nos destaques suaves e ameixa nas ações principais. */
 
 body.platform{
-  --pf-bg:#0a0e0d;
-  --pf-surface:#141c19;
-  --pf-surface-2:#1a2420;
-  --pf-border:rgba(255,255,255,.08);
-  --pf-text:#f4f1e8;
-  --pf-muted:#a7b0ac;
-  --pf-accent:#c9a45c;
-  --pf-accent-2:#e8c87a;
-  --pf-accent-ink:#20180a;
-  --pf-radius:20px;
-  --pf-shadow:0 18px 40px rgba(0,0,0,.45);
-  --pf-shadow-sm:0 6px 18px rgba(0,0,0,.35);
+  --pf-cream:#f4e2cc;
+  --pf-cream-soft:#f9efe0;
+  --pf-ivory:#fffaf2;
+  --pf-sky:#bbcbdb;
+  --pf-sky-soft:#dbe6f0;
+  --pf-sky-deep:#7e9ab5;
+  --pf-plum:#4b3e48;
+  --pf-plum-deep:#372c35;
+  --pf-bg:#f6e9d6;
+  --pf-surface:#fffaf2;
+  --pf-surface-2:#fdf3e3;
+  --pf-border:rgba(75,62,72,.14);
+  --pf-text:#3d303b;
+  --pf-muted:#6f5c68;
+  --pf-accent:#4b3e48;
+  --pf-accent-2:#bbcbdb;
+  --pf-accent-ink:#f9efe0;
+  --pf-radius:22px;
+  --pf-shadow:0 22px 48px rgba(75,62,72,.16);
+  --pf-shadow-sm:0 8px 24px rgba(75,62,72,.10);
   background:
-    radial-gradient(900px 420px at 85% -10%, rgba(201,164,92,.16), transparent 60%),
-    radial-gradient(700px 380px at -10% 0%, rgba(31,111,92,.22), transparent 55%),
-    var(--pf-bg);
+    radial-gradient(920px 460px at 88% -12%, rgba(187,203,219,.75), transparent 62%),
+    radial-gradient(760px 420px at -12% 4%, rgba(244,226,204,.95), transparent 58%),
+    radial-gradient(680px 520px at 50% 115%, rgba(75,62,72,.14), transparent 62%),
+    linear-gradient(180deg,#f9efe0 0%,var(--pf-bg) 46%,#f1dfc8 100%);
+  background-attachment:fixed;
   color:var(--pf-text);
   font-family:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   -webkit-font-smoothing:antialiased;
   line-height:1.55;
 }
+body.platform ::selection{background:var(--pf-sky);color:var(--pf-plum-deep)}
 body.platform .wrap{max-width:960px;padding:32px 18px 64px}
 
 /* Cabeçalho / marca da plataforma */
 body.platform .platform-hero{padding:28px 0 8px}
 body.platform .brand-mark{
-  width:56px;height:56px;border-radius:16px;display:flex;align-items:center;justify-content:center;
-  font-size:30px;font-weight:800;color:var(--pf-accent-ink);
-  background:linear-gradient(135deg,var(--pf-accent-2),var(--pf-accent));
-  box-shadow:0 10px 24px rgba(201,164,92,.35);margin-bottom:16px;
+  width:58px;height:58px;border-radius:18px;display:flex;align-items:center;justify-content:center;
+  font-size:30px;font-weight:800;color:var(--pf-cream-soft);
+  background:linear-gradient(145deg,#5d4c59 0%,var(--pf-plum) 58%,var(--pf-plum-deep) 100%);
+  border:1px solid rgba(249,239,224,.65);
+  box-shadow:0 14px 30px rgba(75,62,72,.28),inset 0 1px 0 rgba(255,255,255,.22);
+  margin-bottom:16px;
 }
 body.platform h1{
   font-size:clamp(30px,6vw,44px);line-height:1.08;letter-spacing:-.02em;
-  font-weight:800;margin:6px 0 10px;
+  font-weight:800;margin:6px 0 10px;color:var(--pf-plum-deep);
 }
-body.platform h2{font-size:21px;letter-spacing:-.01em;margin:0 0 8px}
-body.platform h3{font-size:17px;margin:20px 0 8px}
+body.platform h2{font-size:21px;letter-spacing:-.01em;margin:0 0 8px;color:var(--pf-plum-deep)}
+body.platform h3{font-size:17px;margin:20px 0 8px;color:var(--pf-plum)}
 body.platform .muted{color:var(--pf-muted)}
-body.platform a{color:var(--pf-accent-2);text-decoration:none}
-body.platform a:hover{text-decoration:underline}
+body.platform a{color:var(--pf-plum);font-weight:650;text-decoration-color:rgba(126,154,181,.75);text-underline-offset:3px}
+body.platform a:hover{color:var(--pf-plum-deep);text-decoration:underline}
 
 /* Cartões */
 body.platform .card{
-  background:linear-gradient(180deg,var(--pf-surface-2),var(--pf-surface));
+  background:linear-gradient(180deg,rgba(255,250,242,.96),rgba(253,243,227,.92));
   border:1px solid var(--pf-border);border-radius:var(--pf-radius);
   padding:22px;box-shadow:var(--pf-shadow-sm);
   transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease;
 }
-body.platform .card:hover{border-color:rgba(201,164,92,.35)}
+body.platform .card:hover{border-color:rgba(126,154,181,.55);box-shadow:0 14px 34px rgba(75,62,72,.14)}
 body.platform .card + .card{margin-top:16px}
 
-/* Botões */
+/* Botões: ameixa na ação principal, céu/creme nas secundárias */
 body.platform button{
   border-radius:999px;padding:13px 22px;font-size:15px;font-weight:700;
-  background:linear-gradient(135deg,var(--pf-accent-2),var(--pf-accent));
-  color:var(--pf-accent-ink);box-shadow:0 8px 20px rgba(201,164,92,.28);
+  background:linear-gradient(145deg,#5d4c59,var(--pf-plum) 62%,var(--pf-plum-deep));
+  color:var(--pf-cream-soft);box-shadow:0 10px 24px rgba(75,62,72,.26);
   transition:transform .15s ease,box-shadow .15s ease,filter .15s ease;
 }
-body.platform button:hover{transform:translateY(-1px);filter:brightness(1.06)}
+body.platform button:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 14px 30px rgba(75,62,72,.30)}
 body.platform button:active{transform:translateY(0) scale(.98)}
-body.platform button:focus-visible{outline:3px solid rgba(232,200,122,.6);outline-offset:2px}
+body.platform button:focus-visible{outline:3px solid rgba(126,154,181,.75);outline-offset:2px}
+body.platform button:disabled{opacity:.5;cursor:not-allowed;transform:none}
 body.platform button.ghost{
-  background:rgba(255,255,255,.06);border:1px solid var(--pf-border);
-  color:var(--pf-text);box-shadow:none;
+  background:rgba(255,250,242,.72);border:1px solid rgba(75,62,72,.22);
+  color:var(--pf-plum);box-shadow:none;
 }
-body.platform button.ghost:hover{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.2)}
+body.platform button.ghost:hover{background:var(--pf-sky-soft);border-color:rgba(126,154,181,.65)}
 body.platform .row{gap:12px}
 
 /* Formulários */
-body.platform label{font-size:13px;font-weight:600;color:var(--pf-muted);letter-spacing:.02em}
+body.platform label{font-size:13px;font-weight:650;color:var(--pf-muted);letter-spacing:.02em}
 body.platform input,body.platform select,body.platform textarea{
-  background:#0f1513;border:1px solid var(--pf-border);border-radius:14px;
+  background:rgba(255,252,247,.94);border:1px solid rgba(75,62,72,.20);border-radius:14px;
   padding:13px 14px;font-size:15px;color:var(--pf-text);
-  transition:border-color .15s ease,box-shadow .15s ease;
+  transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;
 }
 body.platform input:focus,body.platform select:focus,body.platform textarea:focus{
-  outline:none;border-color:var(--pf-accent);box-shadow:0 0 0 3px rgba(201,164,92,.22);
+  outline:none;border-color:var(--pf-sky-deep);background:#fffdf8;
+  box-shadow:0 0 0 3px rgba(187,203,219,.55);
 }
-body.platform input::placeholder{color:#6d7873}
+body.platform input::placeholder,body.platform textarea::placeholder{color:#9a8792}
+body.platform input[type=color]{background:var(--pf-ivory)}
 
 /* Selos e tabelas */
 body.platform .badge{
-  background:rgba(201,164,92,.16);color:var(--pf-accent-2);
-  border:1px solid rgba(201,164,92,.35);font-weight:700;padding:5px 12px;
+  background:var(--pf-sky-soft);color:var(--pf-plum-deep);
+  border:1px solid rgba(126,154,181,.55);font-weight:700;padding:5px 12px;
 }
-body.platform .badge.type-order{background:rgba(31,111,92,.25);color:#7fd1b8;border-color:rgba(31,111,92,.5)}
-body.platform .badge.type-delivery{background:rgba(249,115,22,.16);color:#fda45c;border-color:rgba(249,115,22,.4)}
+body.platform .badge.type-order{background:rgba(187,203,219,.75);color:#33475e;border-color:rgba(126,154,181,.7)}
+body.platform .badge.type-delivery{background:rgba(244,226,204,.95);color:#6b4d2f;border-color:rgba(190,150,95,.55)}
 body.platform table{border-collapse:separate;border-spacing:0;overflow:hidden}
 body.platform th{
   font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--pf-muted);
   padding:12px 10px;border-bottom:1px solid var(--pf-border);
 }
-body.platform td{padding:13px 10px;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:middle}
+body.platform td{padding:13px 10px;border-bottom:1px solid rgba(75,62,72,.09);vertical-align:middle}
 body.platform tr:last-child td{border-bottom:0}
 body.platform tbody tr{transition:background .15s ease}
-body.platform tbody tr:hover{background:rgba(255,255,255,.03)}
+body.platform tbody tr:hover{background:rgba(187,203,219,.22)}
 body.platform td button{padding:8px 14px;font-size:13px;box-shadow:none}
 body.platform td button.ghost{padding:8px 14px;font-size:13px}
 
 /* Relatórios (dashboard) */
 body.platform .rep-stat{
-  background:linear-gradient(180deg,#202b27,#171f1c);border:1px solid var(--pf-border);
-  border-radius:16px;padding:16px;box-shadow:var(--pf-shadow-sm);
+  background:linear-gradient(180deg,#fffdf8,var(--pf-cream-soft));
+  border:1px solid var(--pf-border);border-radius:16px;padding:16px;box-shadow:var(--pf-shadow-sm);
 }
-body.platform .rep-stat b{font-size:26px;letter-spacing:-.02em}
+body.platform .rep-stat b{font-size:26px;letter-spacing:-.02em;color:var(--pf-plum-deep)}
 body.platform .rep-stat span{color:var(--pf-muted)}
-body.platform .rep-bar i{background:linear-gradient(180deg,var(--pf-accent-2),var(--pf-accent));border-radius:6px 6px 0 0}
+body.platform .rep-bar i{background:linear-gradient(180deg,var(--pf-sky),var(--pf-plum));border-radius:6px 6px 0 0}
+body.platform .rep-bar small{color:var(--pf-muted)}
 body.platform .rep-btns button{padding:9px 16px;font-size:13px;box-shadow:none}
-body.platform .rep-btns button.active{background:linear-gradient(135deg,var(--pf-accent-2),var(--pf-accent));color:var(--pf-accent-ink)}
+body.platform .rep-btns button.active{
+  background:linear-gradient(145deg,#5d4c59,var(--pf-plum));color:var(--pf-cream-soft);
+}
 body.platform .rep-btns input[type=date]{width:auto;padding:9px 12px}
+
+/* Painel do dono: recolher restaurante, editor visual e administração.
+   Os estilos inline do dashboard continuam valendo para o layout; aqui
+   só a cor é trazida para a paleta, sempre dentro de body.platform. */
+body.platform .rest-toggle{
+  background:none;color:var(--pf-plum-deep);box-shadow:none;border-radius:12px;
+}
+body.platform .rest-toggle:hover{transform:none;filter:none;box-shadow:none;color:var(--pf-plum)}
+body.platform .rest-toggle-summary{color:var(--pf-muted)}
+body.platform .theme-editor{
+  border:1px solid rgba(126,154,181,.5);border-radius:18px;
+  background:linear-gradient(180deg,rgba(219,230,240,.45),rgba(255,250,242,.72));
+}
+body.platform .admin-section{
+  border:1px solid rgba(126,154,181,.65);
+  background:linear-gradient(180deg,rgba(187,203,219,.42),rgba(244,226,204,.38));
+}
+body.platform .admin-rest-row{border-top:1px solid rgba(75,62,72,.14)}
+body.platform .admin-blocked{background:#8a3b47;color:#fff7f2}
+body.platform .admin-open{background:#49685a;color:#f2fbf5}
+body.platform .empty-state{
+  background:rgba(255,250,242,.78);border:1px dashed rgba(126,154,181,.7);
+}
+body.platform .empty-state p{color:var(--pf-muted)}
+
+/* Modais da plataforma (dashboard/admin), sem tocar nos dos restaurantes */
+body.platform .modal{background:rgba(55,44,53,.52);backdrop-filter:blur(3px)}
+body.platform .modal-card{
+  background:linear-gradient(180deg,#fffdf8,var(--pf-cream-soft));
+  border:1px solid var(--pf-border);color:var(--pf-text);box-shadow:var(--pf-shadow);
+}
+body.platform .admin-modal-overlay{background:rgba(55,44,53,.55);backdrop-filter:blur(3px)}
+body.platform .admin-modal-card{
+  background:linear-gradient(180deg,#fffdf8,var(--pf-cream-soft));
+  border:1px solid var(--pf-border);color:var(--pf-text);box-shadow:var(--pf-shadow);
+}
+body.platform .admin-modal-body{color:var(--pf-muted)}
+body.platform .admin-modal-summary{
+  border:1px solid rgba(126,154,181,.6);background:rgba(219,230,240,.55);
+}
+body.platform .admin-modal-error{
+  border:1px solid rgba(176,84,98,.55);background:rgba(252,232,234,.9);color:#7c2d3a;
+}
+body.platform .admin-metric{border:1px solid var(--pf-border);background:rgba(255,252,247,.72)}
+body.platform .admin-order{border-top:1px solid rgba(75,62,72,.12)}
+body.platform .admin-danger{background:#8a3b47!important;color:#fff7f2!important}
+
+/* Ajuda do painel do dono, na mesma paleta */
+body.platform .help-panel{
+  background:linear-gradient(180deg,#fffdf8,var(--pf-cream-soft));
+  border:1px solid rgba(126,154,181,.6);box-shadow:var(--pf-shadow);color:var(--pf-text);
+}
+body.platform .help-head{
+  border-bottom:1px solid rgba(75,62,72,.12);
+  background:radial-gradient(320px 130px at 100% 0,rgba(187,203,219,.8),transparent 68%);
+}
+body.platform .help-head p{color:var(--pf-muted)}
+body.platform .help-msg.assistant{
+  background:rgba(255,255,255,.78);border:1px solid rgba(75,62,72,.12);
+}
+body.platform .help-msg.user{
+  background:linear-gradient(145deg,#5d4c59,var(--pf-plum));color:var(--pf-cream-soft);
+}
+body.platform .help-quick{border-top:1px solid rgba(75,62,72,.12)}
+body.platform .help-quick p{color:var(--pf-muted)}
+body.platform .help-quick-list button{
+  background:rgba(255,252,247,.85);border:1px solid rgba(75,62,72,.18);color:var(--pf-plum);
+}
+body.platform .help-quick-list button:hover{background:var(--pf-sky-soft);border-color:rgba(126,154,181,.65)}
+body.platform .help-personal{
+  border:1px solid rgba(126,154,181,.55);background:rgba(219,230,240,.5);
+}
+body.platform .help-personal p{color:var(--pf-muted)}
+body.platform .help-personal a{
+  background:linear-gradient(145deg,#5d4c59,var(--pf-plum));color:var(--pf-cream-soft);
+}
 
 /* Login: cartão centrado e mais leve */
 body.platform .auth-card{max-width:440px;margin:24px auto 0}
@@ -126,7 +226,7 @@ body.platform #list .card,body.platform #list table{width:100%}
 
 @media (max-width:640px){
   body.platform .wrap{padding:24px 14px 56px}
-  body.platform .card{padding:18px;border-radius:16px}
+  body.platform .card{padding:18px;border-radius:18px}
   body.platform button{padding:12px 18px}
   body.platform .rep-stats{grid-template-columns:repeat(2,1fr)}
 }
